@@ -29,19 +29,35 @@ type Endereco = {
 
 type TipoEntrega = "Entrega" | "Retirada";
 
-type EtapaCheckout = "identificacao" | "entrega" | "pagamento";
+type FormaPagamento = "Pix" | "Dinheiro";
+
+type EtapaCheckout = "identificacao" | "entrega" | "pagamento" | "confirmacao";
+
+type ClienteSessao = {
+  id: number;
+  nome: string;
+  telefone: string;
+};
 
 export default function Home() {
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
+  const [carrinhoCarregado, setCarrinhoCarregado] = useState(false);
   const [telefone, setTelefone] = useState("");
   const [clienteId, setClienteId] = useState<number | null>(null);
   const [nomeCliente, setNomeCliente] = useState("");
   const [clienteEncontrado, setClienteEncontrado] = useState(false);
+  const [clienteLogado, setClienteLogado] = useState(false);
+  const [menuContaAberto, setMenuContaAberto] = useState(false);
+  const [editarPerfilAberto, setEditarPerfilAberto] = useState(false);
+  const [nomePerfil, setNomePerfil] = useState("");
   const [checkoutAberto, setCheckoutAberto] = useState(false);
   const [etapaCheckout, setEtapaCheckout] =
     useState<EtapaCheckout>("identificacao");
   const [tipoEntrega, setTipoEntrega] = useState<TipoEntrega | null>(null);
+  const [formaPagamento, setFormaPagamento] = useState<FormaPagamento | null>(
+    null,
+  );
   const [mostrarNovoEndereco, setMostrarNovoEndereco] = useState(false);
   const [clienteNaoEncontrado, setClienteNaoEncontrado] = useState(false);
   const [enderecos, setEnderecos] = useState<Endereco[]>([]);
@@ -65,6 +81,53 @@ export default function Home() {
       .then((resposta) => resposta.json())
       .then((dados) => setProdutos(dados));
   }, []);
+
+  useEffect(() => {
+    const sessaoSalva = localStorage.getItem("izidelivery_cliente");
+
+    if (!sessaoSalva) {
+      return;
+    }
+
+    try {
+      const cliente: ClienteSessao = JSON.parse(sessaoSalva);
+
+      setClienteId(cliente.id);
+      setNomeCliente(cliente.nome);
+      setTelefone(cliente.telefone);
+      setClienteLogado(true);
+    } catch {
+      localStorage.removeItem("izidelivery_cliente");
+    }
+  }, []);
+
+  useEffect(() => {
+    const carrinhoSalvo = localStorage.getItem("izidelivery_carrinho");
+
+    if (carrinhoSalvo) {
+      try {
+        const itens: ItemCarrinho[] = JSON.parse(carrinhoSalvo);
+        setCarrinho(itens);
+      } catch {
+        localStorage.removeItem("izidelivery_carrinho");
+      }
+    }
+
+    setCarrinhoCarregado(true);
+  }, []);
+
+  useEffect(() => {
+    if (!carrinhoCarregado) {
+      return;
+    }
+
+    if (carrinho.length === 0) {
+      localStorage.removeItem("izidelivery_carrinho");
+      return;
+    }
+
+    localStorage.setItem("izidelivery_carrinho", JSON.stringify(carrinho));
+  }, [carrinho, carrinhoCarregado]);
 
   function adicionarAoCarrinho(produto: Produto) {
     setCarrinho((carrinhoAtual) => [
@@ -128,13 +191,98 @@ export default function Home() {
     fecharProduto();
   }
 
-  function abrirCheckout() {
-    setCheckoutAberto(true);
+  function salvarSessaoCliente(
+    id: number,
+    nome: string,
+    telefoneCliente: string,
+  ) {
+    const cliente: ClienteSessao = {
+      id,
+      nome,
+      telefone: telefoneCliente,
+    };
+
+    localStorage.setItem("izidelivery_cliente", JSON.stringify(cliente));
+
+    setClienteId(id);
+    setNomeCliente(nome);
+    setTelefone(telefoneCliente);
+    setClienteLogado(true);
+  }
+
+  function sairCliente() {
+    localStorage.removeItem("izidelivery_cliente");
+
+    setMenuContaAberto(false);
+    setEditarPerfilAberto(false);
+    setClienteLogado(false);
+    setClienteId(null);
+    setNomeCliente("");
+    setTelefone("");
+    setClienteEncontrado(false);
+    setClienteNaoEncontrado(false);
+    setEnderecos([]);
+    setEnderecoSelecionado(null);
+    setTipoEntrega(null);
+    setFormaPagamento(null);
+    setMostrarNovoEndereco(false);
     setEtapaCheckout("identificacao");
+    setCheckoutAberto(false);
+  }
+
+  function abrirEdicaoPerfil() {
+    setNomePerfil(nomeCliente);
+    setMenuContaAberto(false);
+    setEditarPerfilAberto(true);
+  }
+
+  async function salvarPerfil() {
+    if (!clienteId || nomePerfil.trim().length < 2) {
+      return;
+    }
+
+    const resposta = await fetch(
+      `http://127.0.0.1:8000/api/clientes/${clienteId}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          nome: nomePerfil.trim(),
+        }),
+      },
+    );
+
+    if (!resposta.ok) {
+      alert("Não foi possível atualizar o perfil.");
+      return;
+    }
+
+    const clienteAtualizado = await resposta.json();
+
+    setNomeCliente(clienteAtualizado.nome);
+
+    salvarSessaoCliente(clienteId, clienteAtualizado.nome, telefone);
+
+    setEditarPerfilAberto(false);
+  }
+
+  async function abrirCheckout() {
+    setCheckoutAberto(true);
     setClienteEncontrado(false);
     setClienteNaoEncontrado(false);
     setTipoEntrega(null);
+    setFormaPagamento(null);
     setMostrarNovoEndereco(false);
+
+    if (clienteLogado && clienteId) {
+      await carregarEnderecos(clienteId);
+      setEtapaCheckout("entrega");
+      return;
+    }
+
+    setEtapaCheckout("identificacao");
   }
 
   function fecharCheckout() {
@@ -187,9 +335,24 @@ export default function Home() {
       setNomeCliente(cliente.nome);
       setClienteEncontrado(true);
       setClienteNaoEncontrado(false);
+      salvarSessaoCliente(cliente.id, cliente.nome, telefone);
       await carregarEnderecos(cliente.id);
       setEtapaCheckout("entrega");
     }
+  }
+
+  function formatarTelefone(telefoneCliente: string) {
+    const numeros = telefoneCliente.replace(/\D/g, "");
+
+    if (numeros.length === 11) {
+      return `(${numeros.slice(0, 2)}) ${numeros.slice(2, 7)}-${numeros.slice(7)}`;
+    }
+
+    if (numeros.length === 10) {
+      return `(${numeros.slice(0, 2)}) ${numeros.slice(2, 6)}-${numeros.slice(6)}`;
+    }
+
+    return telefoneCliente;
   }
 
   async function carregarEnderecos(clienteId: number) {
@@ -322,11 +485,81 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-gray-100">
       <header className="bg-red-600 px-6 py-5 text-white">
-        <div className="mx-auto max-w-6xl">
-          <h1 className="text-3xl font-bold">iziDelivery</h1>
-          <p className="mt-1 text-red-100">
-            Faça seu pedido de forma simples e rápida
-          </p>
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6">
+          <div>
+            <h1 className="text-3xl font-bold">iziDelivery</h1>
+
+            <p className="mt-1 text-red-100">
+              Faça seu pedido de forma simples e rápida
+            </p>
+          </div>
+
+          {clienteLogado && (
+            <div className="relative z-50">
+              <button
+                type="button"
+                onClick={() => setMenuContaAberto((aberto) => !aberto)}
+                className="flex cursor-pointer items-center gap-3 rounded-xl border border-transparent px-4 py-3 transition hover:border-white/70 hover:bg-red-700/60"
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-lg font-bold text-red-600 shadow-sm">
+                  {nomeCliente.charAt(0).toUpperCase()}
+                </div>
+
+                <div className="hidden text-left sm:block">
+                  <p className="text-xs text-red-100">Minha conta</p>
+
+                  <p className="max-w-40 truncate font-semibold">
+                    {nomeCliente}
+                  </p>
+                </div>
+
+                <span
+                  className={`text-sm transition ${
+                    menuContaAberto ? "rotate-180" : ""
+                  }`}
+                >
+                  ▼
+                </span>
+              </button>
+
+              {menuContaAberto && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Fechar menu"
+                    onClick={() => setMenuContaAberto(false)}
+                    className="fixed inset-0 z-40 cursor-default"
+                  />
+
+                  <div className="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-xl bg-white text-gray-900 shadow-xl">
+                    <div className="border-b border-gray-100 p-5">
+                      <p className="font-bold">{nomeCliente}</p>
+
+                      <p className="mt-1 text-sm text-gray-500">
+                        {formatarTelefone(telefone)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={abrirEdicaoPerfil}
+                      className="w-full cursor-pointer px-5 py-4 text-left font-medium hover:bg-gray-50"
+                    >
+                      Editar perfil
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={sairCliente}
+                      className="w-full cursor-pointer border-t border-gray-100 px-5 py-4 text-left font-medium text-red-600 hover:bg-red-50"
+                    >
+                      Sair
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
@@ -480,8 +713,14 @@ export default function Home() {
       </div>
       {checkoutAberto && (
         <div
-          onClick={fecharCheckout}
-          className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center bg-black/50 p-4"
+          onClick={
+            etapaCheckout === "identificacao" ? fecharCheckout : undefined
+          }
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 ${
+            etapaCheckout === "identificacao"
+              ? "cursor-pointer"
+              : "cursor-default"
+          }`}
         >
           <div
             onClick={(evento) => evento.stopPropagation()}
@@ -521,7 +760,15 @@ export default function Home() {
 
                     <button
                       type="button"
-                      onClick={() => setEtapaCheckout("entrega")}
+                      onClick={() => {
+                        if (!clienteId) {
+                          return;
+                        }
+
+                        salvarSessaoCliente(clienteId, nomeCliente, telefone);
+
+                        setEtapaCheckout("entrega");
+                      }}
                       className="mt-8 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700"
                     >
                       Continuar como {nomeCliente}
@@ -956,40 +1203,281 @@ export default function Home() {
             )}
 
             {etapaCheckout === "pagamento" && (
-              <div className="p-8">
+              <div className="p-6 sm:p-8">
                 <div className="flex items-center justify-between">
                   <button
                     type="button"
                     onClick={() => setEtapaCheckout("entrega")}
-                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100"
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100 hover:text-gray-900"
                   >
                     ←
                   </button>
 
                   <h2 className="text-xl font-semibold text-gray-900">
-                    Pagamento
+                    Checkout
                   </h2>
 
                   <button
                     type="button"
                     onClick={fecharCheckout}
-                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100"
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100 hover:text-gray-900"
                   >
                     ×
                   </button>
                 </div>
 
-                <div className="mt-10 rounded-xl border border-gray-200 bg-gray-50 p-6 text-center">
-                  <p className="font-semibold text-gray-900">
-                    Etapa de entrega concluída.
-                  </p>
+                <div className="mt-7">
+                  <div className="flex items-center">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-600 text-sm font-semibold text-white">
+                      ✓
+                    </div>
+
+                    <div className="h-1 flex-1 bg-red-600" />
+
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-sm font-semibold text-white">
+                      2
+                    </div>
+
+                    <div className="h-1 flex-1 bg-gray-200" />
+
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-200 text-sm text-gray-500">
+                      3
+                    </div>
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-3 text-center text-xs">
+                    <span className="font-medium text-green-600">Entrega</span>
+
+                    <span className="font-medium text-red-600">Pagamento</span>
+
+                    <span className="text-gray-400">Confirmação</span>
+                  </div>
+                </div>
+
+                <div className="mt-8">
+                  <h3 className="text-lg font-bold text-gray-900">
+                    Como você deseja pagar?
+                  </h3>
 
                   <p className="mt-2 text-sm text-gray-500">
-                    PIX e dinheiro entram no próximo ajuste.
+                    Escolha a forma de pagamento do pedido.
                   </p>
+
+                  <div className="mt-5 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => setFormaPagamento("Pix")}
+                      className={`w-full cursor-pointer rounded-xl border p-5 text-left transition ${
+                        formaPagamento === "Pix"
+                          ? "border-red-500 bg-red-50"
+                          : "border-gray-200 bg-white hover:border-gray-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="font-semibold text-gray-900">PIX</p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            Pague utilizando chave PIX ou QR Code.
+                          </p>
+                        </div>
+
+                        <div
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                            formaPagamento === "Pix"
+                              ? "border-red-600"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          {formaPagamento === "Pix" && (
+                            <div className="h-3 w-3 rounded-full bg-red-600" />
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setFormaPagamento("Dinheiro")}
+                      className={`w-full cursor-pointer rounded-xl border p-5 text-left transition ${
+                        formaPagamento === "Dinheiro"
+                          ? "border-red-500 bg-red-50"
+                          : "border-gray-200 bg-white hover:border-gray-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="font-semibold text-gray-900">
+                            Dinheiro
+                          </p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            Pagamento realizado no recebimento ou retirada.
+                          </p>
+                        </div>
+
+                        <div
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                            formaPagamento === "Dinheiro"
+                              ? "border-red-600"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          {formaPagamento === "Dinheiro" && (
+                            <div className="h-3 w-3 rounded-full bg-red-600" />
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
+                  {formaPagamento === "Pix" && (
+                    <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4">
+                      <p className="font-medium text-blue-900">
+                        Pagamento via PIX
+                      </p>
+
+                      <p className="mt-1 text-sm leading-6 text-blue-700">
+                        A chave PIX e o QR Code do estabelecimento serão
+                        configurados posteriormente.
+                      </p>
+                    </div>
+                  )}
+
+                  {formaPagamento === "Dinheiro" && (
+                    <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                      <p className="font-medium text-gray-900">
+                        Pagamento em dinheiro
+                      </p>
+
+                      <p className="mt-1 text-sm text-gray-500">
+                        A opção de informar troco poderá ser adicionada depois.
+                      </p>
+                    </div>
+                  )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setEtapaCheckout("confirmacao")}
+                  disabled={!formaPagamento}
+                  className="mt-8 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Continuar
+                </button>
               </div>
             )}
+
+            {etapaCheckout === "confirmacao" && (
+              <div className="p-6 sm:p-8">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => setEtapaCheckout("pagamento")}
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+                  >
+                    ←
+                  </button>
+
+                  <h2 className="text-xl font-semibold text-gray-900">
+                    Confirmação
+                  </h2>
+
+                  <button
+                    type="button"
+                    onClick={fecharCheckout}
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="mt-8 rounded-xl border border-gray-200 bg-gray-50 p-6">
+                  <p className="font-semibold text-gray-900">
+                    Pagamento selecionado
+                  </p>
+
+                  <p className="mt-2 text-gray-600">{formaPagamento}</p>
+                </div>
+
+                <p className="mt-6 text-center text-sm text-gray-500">
+                  No próximo ajuste vamos montar aqui o resumo completo do
+                  pedido antes do envio.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {editarPerfilAberto && (
+        <div
+          onClick={() => setEditarPerfilAberto(false)}
+          className="fixed inset-0 z-[60] flex cursor-pointer items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            onClick={(evento) => evento.stopPropagation()}
+            className="w-full max-w-md cursor-default rounded-2xl bg-white p-7 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-900">
+                  Editar perfil
+                </h2>
+
+                <p className="mt-2 text-sm text-gray-500">
+                  Atualize como você gostaria de ser chamado.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setEditarPerfilAberto(false)}
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-7">
+              <label className="block text-sm font-medium text-gray-700">
+                Telefone
+              </label>
+
+              <input
+                type="text"
+                value={formatarTelefone(telefone)}
+                disabled
+                className="mt-2 w-full rounded-xl border border-gray-200 bg-gray-100 px-4 py-4 text-gray-500"
+              />
+
+              <p className="mt-2 text-xs text-gray-400">
+                O telefone identifica seu cadastro e não pode ser alterado aqui.
+              </p>
+            </div>
+
+            <div className="mt-5">
+              <label className="block text-sm font-medium text-gray-700">
+                Como gostaria de ser chamado?
+              </label>
+
+              <input
+                type="text"
+                value={nomePerfil}
+                onChange={(evento) => setNomePerfil(evento.target.value)}
+                autoFocus
+                className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-gray-900 outline-none focus:border-red-500"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={salvarPerfil}
+              disabled={nomePerfil.trim().length < 2}
+              className="mt-7 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Salvar alterações
+            </button>
           </div>
         </div>
       )}

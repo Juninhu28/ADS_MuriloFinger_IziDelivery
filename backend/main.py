@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from database import conectar_banco
 from pydantic import BaseModel, Field
 from typing import Literal
+import re
 
 app = FastAPI(title="iziDelivery API")
 
@@ -52,9 +53,26 @@ class ItemPedidoNovo(BaseModel):
     quantidade: int = Field(gt=0)
     observacao: str | None = None
 
+def normalizar_telefone(telefone: str) -> str:
+    telefone_normalizado = re.sub(r"\D", "", telefone)
+
+    if telefone_normalizado.startswith("55") and len(telefone_normalizado) in (12, 13):
+        telefone_normalizado = telefone_normalizado[2:]
+
+    if len(telefone_normalizado) not in (10, 11):
+        raise HTTPException(
+            status_code=400,
+            detail="Telefone inválido",
+        )
+
+    return telefone_normalizado
+
 class ClienteNovo(BaseModel):
     telefone: str = Field(min_length=10, max_length=20)
     nome: str = Field(min_length=2, max_length=150)
+
+class ClienteEdicao(BaseModel):
+    nome: str = Field(min_length=2, max_length=150)    
 
 class EnderecoNovo(BaseModel):
     cliente_id: int
@@ -592,6 +610,8 @@ def alterar_status_produto(
 
 @app.get("/api/clientes/telefone/{telefone}")
 def buscar_cliente_por_telefone(telefone: str):
+    telefone_normalizado = normalizar_telefone(telefone)
+
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
 
@@ -604,7 +624,7 @@ def buscar_cliente_por_telefone(telefone: str):
         FROM cliente
         WHERE telefone = %s
         """,
-        (telefone,),
+        (telefone_normalizado,),
     )
 
     cliente = cursor.fetchone()
@@ -622,55 +642,113 @@ def buscar_cliente_por_telefone(telefone: str):
 
 @app.post("/api/clientes", status_code=201)
 def cadastrar_cliente(cliente: ClienteNovo):
+    telefone_normalizado = normalizar_telefone(cliente.telefone)
+    nome = cliente.nome.strip()
+
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
 
-    cursor.execute(
-        """
-        SELECT id
-        FROM cliente
-        WHERE telefone = %s
-        """,
-        (cliente.telefone,),
-    )
+    try:
+        cursor.execute(
+            """
+            SELECT id
+            FROM cliente
+            WHERE telefone = %s
+            """,
+            (telefone_normalizado,),
+        )
 
-    cliente_existente = cursor.fetchone()
+        cliente_existente = cursor.fetchone()
 
-    if cliente_existente:
+        if cliente_existente:
+            raise HTTPException(
+                status_code=409,
+                detail="Telefone já cadastrado",
+            )
+
+        cursor.execute(
+            """
+            INSERT INTO cliente (
+                telefone,
+                nome
+            )
+            VALUES (%s, %s)
+            """,
+            (
+                telefone_normalizado,
+                nome,
+            ),
+        )
+
+        conexao.commit()
+
+        cliente_id = cursor.lastrowid
+
+        return {
+            "id": cliente_id,
+            "telefone": telefone_normalizado,
+            "nome": nome,
+        }
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
         cursor.close()
         conexao.close()
 
-        raise HTTPException(
-            status_code=409,
-            detail="Telefone já cadastrado",
+@app.patch("/api/clientes/{cliente_id}")
+def editar_cliente(cliente_id: int, cliente: ClienteEdicao):
+    nome = cliente.nome.strip()
+
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT id
+            FROM cliente
+            WHERE id = %s
+            """,
+            (cliente_id,),
         )
 
-    cursor.execute(
-        """
-        INSERT INTO cliente (
-            telefone,
-            nome
+        cliente_existente = cursor.fetchone()
+
+        if cliente_existente is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Cliente não encontrado",
+            )
+
+        cursor.execute(
+            """
+            UPDATE cliente
+            SET nome = %s
+            WHERE id = %s
+            """,
+            (
+                nome,
+                cliente_id,
+            ),
         )
-        VALUES (%s, %s)
-        """,
-        (
-            cliente.telefone,
-            cliente.nome,
-        ),
-    )
 
-    conexao.commit()
+        conexao.commit()
 
-    cliente_id = cursor.lastrowid
+        return {
+            "id": cliente_id,
+            "nome": nome,
+        }
 
-    cursor.close()
-    conexao.close()
+    except Exception:
+        conexao.rollback()
+        raise
 
-    return {
-        "id": cliente_id,
-        "telefone": cliente.telefone,
-        "nome": cliente.nome,
-    }
+    finally:
+        cursor.close()
+        conexao.close()        
 
 @app.post("/api/enderecos", status_code=201)
 def cadastrar_endereco(endereco: EnderecoNovo):
