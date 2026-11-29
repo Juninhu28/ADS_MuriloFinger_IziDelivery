@@ -50,6 +50,7 @@ class ProdutoStatus(BaseModel):
 class ItemPedidoNovo(BaseModel):
     produto_id: int
     quantidade: int = Field(gt=0)
+    observacao: str | None = None
 
 class ClienteNovo(BaseModel):
     telefone: str = Field(min_length=10, max_length=20)
@@ -269,6 +270,7 @@ def criar_pedido(pedido: PedidoNovo):
                     "produto_id": produto["id"],
                     "quantidade": item.quantidade,
                     "preco_unitario": produto["preco"],
+                    "observacao": item.observacao,
                 }
             )
 
@@ -311,17 +313,19 @@ def criar_pedido(pedido: PedidoNovo):
                     pedido_id,
                     produto_id,
                     quantidade,
-                    preco_unitario
+                    preco_unitario,
+                    observacao
                 )
-                VALUES (%s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s)
                 """,
-                (
+            (
                     pedido_id,
                     item["produto_id"],
                     item["quantidade"],
                     item["preco_unitario"],
-                ),
-            )
+                    item["observacao"],
+            ),
+        )
 
         conexao.commit()
 
@@ -481,6 +485,7 @@ def listar_itens_pedido(pedido_id: int):
             item_pedido.produto_id,
             produto.nome,
             item_pedido.quantidade,
+            item_pedido.observacao,
             CAST(item_pedido.preco_unitario AS DOUBLE) AS preco_unitario,
             CAST(
                 item_pedido.quantidade * item_pedido.preco_unitario

@@ -7,6 +7,13 @@ type Produto = {
   nome: string;
   descricao: string;
   preco: number;
+  imagem_url: string | null;
+};
+
+type ItemCarrinho = {
+  produto: Produto;
+  quantidade: number;
+  observacao: string;
 };
 
 type Endereco = {
@@ -20,14 +27,18 @@ type Endereco = {
   referencia: string | null;
 };
 
+type EtapaCheckout = "identificacao" | "entrega";
+
 export default function Home() {
   const [produtos, setProdutos] = useState<Produto[]>([]);
-  const [carrinho, setCarrinho] = useState<Produto[]>([]);
+  const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
   const [telefone, setTelefone] = useState("");
   const [clienteId, setClienteId] = useState<number | null>(null);
   const [nomeCliente, setNomeCliente] = useState("");
   const [clienteEncontrado, setClienteEncontrado] = useState(false);
-  const [etapaFinalizacao, setEtapaFinalizacao] = useState(false);
+  const [checkoutAberto, setCheckoutAberto] = useState(false);
+  const [etapaCheckout, setEtapaCheckout] =
+    useState<EtapaCheckout>("identificacao");
   const [clienteNaoEncontrado, setClienteNaoEncontrado] = useState(false);
   const [enderecos, setEnderecos] = useState<Endereco[]>([]);
   const [enderecoSelecionado, setEnderecoSelecionado] = useState<number | null>(
@@ -39,6 +50,11 @@ export default function Home() {
   const [bairro, setBairro] = useState("");
   const [cidade, setCidade] = useState("");
   const [referencia, setReferencia] = useState("");
+  const [produtoSelecionado, setProdutoSelecionado] = useState<Produto | null>(
+    null,
+  );
+  const [quantidadeSelecionada, setQuantidadeSelecionada] = useState(1);
+  const [observacaoProduto, setObservacaoProduto] = useState("");
 
   useEffect(() => {
     fetch("http://127.0.0.1:8000/api/produtos")
@@ -47,7 +63,79 @@ export default function Home() {
   }, []);
 
   function adicionarAoCarrinho(produto: Produto) {
-    setCarrinho([...carrinho, produto]);
+    setCarrinho((carrinhoAtual) => [
+      ...carrinhoAtual,
+      {
+        produto,
+        quantidade: 1,
+        observacao: "",
+      },
+    ]);
+  }
+
+  function abrirProduto(produto: Produto) {
+    setProdutoSelecionado(produto);
+    setQuantidadeSelecionada(1);
+    setObservacaoProduto("");
+  }
+
+  function fecharProduto() {
+    setProdutoSelecionado(null);
+    setQuantidadeSelecionada(1);
+    setObservacaoProduto("");
+  }
+
+  function adicionarProdutoSelecionado() {
+    if (!produtoSelecionado) {
+      return;
+    }
+
+    const observacao = observacaoProduto.trim();
+
+    setCarrinho((carrinhoAtual) => {
+      const itemExistente = carrinhoAtual.find(
+        (item) =>
+          item.produto.id === produtoSelecionado.id &&
+          item.observacao === observacao,
+      );
+
+      if (itemExistente) {
+        return carrinhoAtual.map((item) =>
+          item.produto.id === produtoSelecionado.id &&
+          item.observacao === observacao
+            ? {
+                ...item,
+                quantidade: item.quantidade + quantidadeSelecionada,
+              }
+            : item,
+        );
+      }
+
+      return [
+        ...carrinhoAtual,
+        {
+          produto: produtoSelecionado,
+          quantidade: quantidadeSelecionada,
+          observacao,
+        },
+      ];
+    });
+
+    fecharProduto();
+  }
+
+  function abrirCheckout() {
+    setCheckoutAberto(true);
+    setEtapaCheckout("identificacao");
+    setClienteEncontrado(false);
+    setClienteNaoEncontrado(false);
+  }
+
+  function fecharCheckout() {
+    setCheckoutAberto(false);
+    setEtapaCheckout("identificacao");
+    setClienteEncontrado(false);
+    setClienteNaoEncontrado(false);
   }
 
   async function buscarCliente() {
@@ -63,6 +151,7 @@ export default function Home() {
       setClienteEncontrado(true);
       setClienteNaoEncontrado(false);
       await carregarEnderecos(cliente.id);
+      setEtapaCheckout("entrega");
       return;
     }
 
@@ -94,6 +183,7 @@ export default function Home() {
       setClienteEncontrado(true);
       setClienteNaoEncontrado(false);
       await carregarEnderecos(cliente.id);
+      setEtapaCheckout("entrega");
     }
   }
 
@@ -155,25 +245,11 @@ export default function Home() {
       return;
     }
 
-    const itensAgrupados = carrinho.reduce(
-      (itens, produto) => {
-        const itemExistente = itens.find(
-          (item) => item.produto_id === produto.id,
-        );
-
-        if (itemExistente) {
-          itemExistente.quantidade += 1;
-        } else {
-          itens.push({
-            produto_id: produto.id,
-            quantidade: 1,
-          });
-        }
-
-        return itens;
-      },
-      [] as { produto_id: number; quantidade: number }[],
-    );
+    const itensAgrupados = carrinho.map((item) => ({
+      produto_id: item.produto.id,
+      quantidade: item.quantidade,
+      observacao: item.observacao || null,
+    }));
 
     const resposta = await fetch("http://127.0.0.1:8000/api/pedidos", {
       method: "POST",
@@ -197,7 +273,8 @@ export default function Home() {
       );
 
       setCarrinho([]);
-      setEtapaFinalizacao(false);
+      setCheckoutAberto(false);
+      setEtapaCheckout("identificacao");
       setTelefone("");
       setClienteId(null);
       setNomeCliente("");
@@ -208,7 +285,33 @@ export default function Home() {
     }
   }
 
-  const total = carrinho.reduce((soma, produto) => soma + produto.preco, 0);
+  const totalCarrinho = carrinho.reduce(
+    (total, item) => total + item.produto.preco * item.quantidade,
+    0,
+  );
+
+  function alterarQuantidadeCarrinho(indice: number, quantidade: number) {
+    if (quantidade < 1) {
+      return;
+    }
+
+    setCarrinho((carrinhoAtual) =>
+      carrinhoAtual.map((item, itemIndice) =>
+        itemIndice === indice
+          ? {
+              ...item,
+              quantidade,
+            }
+          : item,
+      ),
+    );
+  }
+
+  function removerItemCarrinho(indice: number) {
+    setCarrinho((carrinhoAtual) =>
+      carrinhoAtual.filter((_, itemIndice) => itemIndice !== indice),
+    );
+  }
 
   return (
     <main className="min-h-screen bg-gray-100">
@@ -227,29 +330,44 @@ export default function Home() {
 
           <div className="grid gap-5 md:grid-cols-2">
             {produtos.map((produto) => (
-              <div
+              <button
                 key={produto.id}
-                className="rounded-xl bg-white p-6 shadow-sm"
+                type="button"
+                onClick={() => abrirProduto(produto)}
+                className="flex min-h-[170px] w-full cursor-pointer overflow-hidden rounded-xl border border-gray-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md"
               >
-                <h3 className="text-xl font-semibold text-gray-900">
-                  {produto.nome}
-                </h3>
+                <div className="flex min-w-0 flex-1 flex-col pr-5">
+                  <h3 className="text-lg font-bold text-gray-900">
+                    {produto.nome}
+                  </h3>
 
-                <p className="mt-2 text-gray-600">{produto.descricao}</p>
+                  {produto.descricao && (
+                    <p className="mt-2 line-clamp-3 text-sm leading-6 text-gray-500">
+                      {produto.descricao}
+                    </p>
+                  )}
 
-                <div className="mt-5 flex items-center justify-between">
-                  <span className="text-lg font-bold text-red-600">
-                    R$ {produto.preco.toFixed(2).replace(".", ",")}
-                  </span>
-
-                  <button
-                    onClick={() => adicionarAoCarrinho(produto)}
-                    className="cursor-pointer rounded-lg bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-700"
-                  >
-                    Adicionar
-                  </button>
+                  <div className="mt-auto pt-4">
+                    <span className="text-lg font-bold text-red-600">
+                      R$ {produto.preco.toFixed(2).replace(".", ",")}
+                    </span>
+                  </div>
                 </div>
-              </div>
+
+                <div className="h-32 w-32 shrink-0 overflow-hidden rounded-xl bg-gray-100">
+                  {produto.imagem_url ? (
+                    <img
+                      src={`http://127.0.0.1:8000${produto.imagem_url}`}
+                      alt={produto.nome}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-gray-400">
+                      Sem imagem
+                    </div>
+                  )}
+                </div>
+              </button>
             ))}
           </div>
         </section>
@@ -261,183 +379,194 @@ export default function Home() {
             <p className="mt-4 text-gray-500">Seu carrinho está vazio.</p>
           ) : (
             <div className="mt-4">
-              <div className="space-y-3">
-                {carrinho.map((produto, indice) => (
+              <div className="space-y-4">
+                {carrinho.map((item, indice) => (
                   <div
-                    key={`${produto.id}-${indice}`}
-                    className="grid grid-cols-[minmax(0,1fr)_90px] gap-4 border-b border-gray-200 pb-3"
+                    key={`${item.produto.id}-${indice}`}
+                    className="border-b border-gray-200 pb-4"
                   >
-                    <span className="min-w-0 break-words text-gray-700">
-                      {produto.nome}
-                    </span>
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-medium text-gray-900">
+                          {item.produto.nome}
+                        </p>
 
-                    <span className="whitespace-nowrap text-right font-medium text-gray-900">
-                      R$ {produto.preco.toFixed(2).replace(".", ",")}
-                    </span>
+                        {item.observacao && (
+                          <p className="mt-1 break-words text-sm text-gray-500">
+                            Obs.: {item.observacao}
+                          </p>
+                        )}
+
+                        <p className="mt-1 text-sm text-gray-400">
+                          R$ {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
+                          cada
+                        </p>
+                      </div>
+
+                      <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
+                        R${" "}
+                        {(item.produto.preco * item.quantidade)
+                          .toFixed(2)
+                          .replace(".", ",")}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between">
+                      <div className="flex h-9 items-center overflow-hidden rounded-lg border border-gray-300">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            alterarQuantidadeCarrinho(
+                              indice,
+                              item.quantidade - 1,
+                            )
+                          }
+                          disabled={item.quantidade === 1}
+                          className="h-full w-9 cursor-pointer text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300"
+                        >
+                          −
+                        </button>
+
+                        <span className="flex h-full w-10 items-center justify-center text-sm font-semibold text-gray-900">
+                          {item.quantidade}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            alterarQuantidadeCarrinho(
+                              indice,
+                              item.quantidade + 1,
+                            )
+                          }
+                          className="h-full w-9 cursor-pointer text-gray-600 hover:bg-gray-100"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => removerItemCarrinho(indice)}
+                        className="cursor-pointer text-sm font-medium text-red-600 hover:text-red-700"
+                      >
+                        Remover
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
 
               <div className="mt-5 flex justify-between text-lg font-bold text-gray-900">
                 <span>Total</span>
-                <span>R$ {total.toFixed(2).replace(".", ",")}</span>
+                <span>R$ {totalCarrinho.toFixed(2).replace(".", ",")}</span>
               </div>
 
               <button
-                onClick={() => setEtapaFinalizacao(true)}
+                onClick={abrirCheckout}
                 className="mt-6 w-full cursor-pointer rounded-lg bg-green-600 py-3 font-semibold text-white hover:bg-green-700"
               >
                 Continuar pedido
               </button>
-
-              {etapaFinalizacao && (
-                <div className="mt-6 border-t border-gray-200 pt-5">
-                  <h3 className="font-semibold text-gray-900">Identificação</h3>
-
-                  <label className="mt-4 block text-sm font-medium text-gray-700">
-                    Telefone
-                  </label>
-
-                  <input
-                    type="tel"
-                    value={telefone}
-                    onChange={(evento) => setTelefone(evento.target.value)}
-                    placeholder="(54) 99999-9999"
-                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  />
-
+            </div>
+          )}
+        </aside>
+      </div>
+      {checkoutAberto && (
+        <div
+          onClick={fecharCheckout}
+          className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            onClick={(evento) => evento.stopPropagation()}
+            className="w-full max-w-md cursor-default overflow-hidden rounded-2xl bg-white shadow-xl"
+          >
+            {etapaCheckout === "identificacao" && (
+              <>
+                <div className="flex justify-end p-5 pb-0">
                   <button
-                    onClick={buscarCliente}
-                    className="mt-3 w-full cursor-pointer rounded-lg bg-gray-800 py-2 font-medium text-white hover:bg-gray-900"
+                    type="button"
+                    onClick={fecharCheckout}
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200"
                   >
-                    Continuar
+                    ×
                   </button>
+                </div>
 
-                  {clienteEncontrado && (
-                    <div className="mt-4 rounded-lg bg-green-100 p-3 text-green-800">
-                      Olá, {nomeCliente}!
-                    </div>
-                  )}
+                {!clienteNaoEncontrado ? (
+                  <div className="px-8 pb-8">
+                    <div className="text-center">
+                      <h2 className="text-2xl font-bold text-gray-900">
+                        Identifique-se
+                      </h2>
 
-                  {clienteEncontrado && (
-                    <div className="mt-5">
-                      <h3 className="font-semibold text-gray-900">
-                        Endereço de entrega
-                      </h3>
-
-                      {enderecos.length > 0 && (
-                        <div className="mt-3 space-y-2">
-                          {enderecos.map((endereco) => (
-                            <label
-                              key={endereco.id}
-                              className="flex cursor-pointer gap-3 rounded-lg border border-gray-300 p-3"
-                            >
-                              <input
-                                type="radio"
-                                name="endereco"
-                                checked={enderecoSelecionado === endereco.id}
-                                onChange={() =>
-                                  setEnderecoSelecionado(endereco.id)
-                                }
-                              />
-
-                              <div>
-                                <p className="font-medium text-gray-900">
-                                  {endereco.logradouro}, {endereco.numero}
-                                </p>
-
-                                <p className="text-sm text-gray-500">
-                                  {endereco.bairro} - {endereco.cidade}
-                                </p>
-                              </div>
-                            </label>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="mt-5 space-y-3">
-                        <p className="font-medium text-gray-800">
-                          Cadastrar novo endereço
-                        </p>
-
-                        <input
-                          value={logradouro}
-                          onChange={(evento) =>
-                            setLogradouro(evento.target.value)
-                          }
-                          placeholder="Rua"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                        />
-
-                        <input
-                          value={numero}
-                          onChange={(evento) => setNumero(evento.target.value)}
-                          placeholder="Número"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                        />
-
-                        <input
-                          value={complemento}
-                          onChange={(evento) =>
-                            setComplemento(evento.target.value)
-                          }
-                          placeholder="Complemento"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                        />
-
-                        <input
-                          value={bairro}
-                          onChange={(evento) => setBairro(evento.target.value)}
-                          placeholder="Bairro"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                        />
-
-                        <input
-                          value={cidade}
-                          onChange={(evento) => setCidade(evento.target.value)}
-                          placeholder="Cidade"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                        />
-
-                        <input
-                          value={referencia}
-                          onChange={(evento) =>
-                            setReferencia(evento.target.value)
-                          }
-                          placeholder="Referência"
-                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                        />
-
-                        <button
-                          onClick={cadastrarEndereco}
-                          disabled={
-                            !logradouro || !numero || !bairro || !cidade
-                          }
-                          className="w-full cursor-pointer rounded-lg bg-gray-800 py-2 font-medium text-white hover:bg-gray-900 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          Salvar endereço
-                        </button>
-                      </div>
-
-                      {enderecoSelecionado && (
-                        <button
-                          onClick={finalizarPedido}
-                          className="mt-5 w-full cursor-pointer rounded-lg bg-green-600 py-3 font-semibold text-white hover:bg-green-700"
-                        >
-                          Confirmar pedido
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {clienteNaoEncontrado && (
-                    <div className="mt-4 rounded-lg bg-yellow-100 p-4">
-                      <p className="font-medium text-yellow-800">
-                        Telefone ainda não cadastrado.
+                      <p className="mx-auto mt-3 max-w-sm text-gray-500">
+                        Informe seu número de telefone para identificarmos seu
+                        cadastro e continuarmos o pedido.
                       </p>
+                    </div>
 
-                      <label className="mt-4 block text-sm font-medium text-gray-700">
-                        Como você gostaria de ser chamado?
+                    <label className="mt-8 block text-sm font-medium text-gray-700">
+                      Telefone
+                    </label>
+
+                    <input
+                      type="tel"
+                      value={telefone}
+                      onChange={(evento) => setTelefone(evento.target.value)}
+                      placeholder="(54) 99999-9999"
+                      autoFocus
+                      className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-lg text-gray-900 outline-none focus:border-red-500"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={buscarCliente}
+                      disabled={!telefone.trim()}
+                      className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Continuar
+                    </button>
+                  </div>
+                ) : (
+                  <div className="px-8 pb-8">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClienteNaoEncontrado(false);
+                        setNomeCliente("");
+                      }}
+                      className="mb-5 cursor-pointer text-sm font-medium text-gray-500 hover:text-gray-800"
+                    >
+                      ← Voltar
+                    </button>
+
+                    <div className="text-center">
+                      <h2 className="text-2xl font-bold text-gray-900">
+                        Como gostaria de ser chamado?
+                      </h2>
+
+                      <p className="mt-3 text-gray-500">
+                        Vamos criar um cadastro rápido para você.
+                      </p>
+                    </div>
+
+                    <div className="mt-8">
+                      <label className="block text-sm font-medium text-gray-700">
+                        Telefone
+                      </label>
+
+                      <input
+                        type="tel"
+                        value={telefone}
+                        disabled
+                        className="mt-2 w-full rounded-xl border border-gray-200 bg-gray-100 px-4 py-4 text-gray-500"
+                      />
+                    </div>
+
+                    <div className="mt-5">
+                      <label className="block text-sm font-medium text-gray-700">
+                        Como gostaria de ser chamado?
                       </label>
 
                       <input
@@ -447,24 +576,216 @@ export default function Home() {
                           setNomeCliente(evento.target.value)
                         }
                         placeholder="Seu nome"
-                        className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900"
+                        autoFocus
+                        className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-lg text-gray-900 outline-none focus:border-red-500"
                       />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={cadastrarCliente}
+                      disabled={!nomeCliente.trim()}
+                      className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Continuar
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {etapaCheckout === "entrega" && (
+              <div className="p-8">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => setEtapaCheckout("identificacao")}
+                    className="cursor-pointer text-2xl text-gray-500 hover:text-gray-900"
+                  >
+                    ←
+                  </button>
+
+                  <h2 className="text-xl font-semibold text-gray-900">
+                    Checkout
+                  </h2>
+
+                  <button
+                    type="button"
+                    onClick={fecharCheckout}
+                    className="cursor-pointer text-2xl text-gray-500 hover:text-gray-900"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="mt-8">
+                  <div className="flex items-center">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-sm font-semibold text-white">
+                      1
+                    </div>
+
+                    <div className="h-1 flex-1 bg-gray-200" />
+
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-200 text-sm text-gray-500">
+                      2
+                    </div>
+
+                    <div className="h-1 flex-1 bg-gray-200" />
+
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-200 text-sm text-gray-500">
+                      3
+                    </div>
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-3 text-center text-xs">
+                    <span className="font-medium text-red-600">Entrega</span>
+
+                    <span className="text-gray-400">Pagamento</span>
+
+                    <span className="text-gray-400">Confirmação</span>
+                  </div>
+                </div>
+
+                <div className="mt-8 rounded-xl border border-green-200 bg-green-50 p-4">
+                  <p className="font-semibold text-green-800">
+                    Olá, {nomeCliente}!
+                  </p>
+
+                  <p className="mt-1 text-sm text-green-700">
+                    Identificação concluída.
+                  </p>
+                </div>
+
+                <p className="mt-6 text-center text-sm text-gray-500">
+                  Agora vamos configurar entrega ou retirada.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {produtoSelecionado && (
+        <div
+          onClick={fecharProduto}
+          className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            onClick={(evento) => evento.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-5xl cursor-default overflow-y-auto rounded-2xl bg-white shadow-xl"
+          >
+            <div className="grid md:grid-cols-2">
+              <div className="flex min-h-[320px] items-center justify-center bg-gray-100 p-6">
+                {produtoSelecionado.imagem_url ? (
+                  <img
+                    src={`http://127.0.0.1:8000${produtoSelecionado.imagem_url}`}
+                    alt={produtoSelecionado.nome}
+                    className="max-h-[520px] w-full rounded-xl object-cover"
+                  />
+                ) : (
+                  <div className="text-gray-400">Produto sem imagem</div>
+                )}
+              </div>
+
+              <div className="flex flex-col">
+                <div className="flex items-start justify-between border-b border-gray-200 p-6">
+                  <div className="pr-4">
+                    <h2 className="text-2xl font-bold text-gray-900">
+                      {produtoSelecionado.nome}
+                    </h2>
+
+                    {produtoSelecionado.descricao && (
+                      <p className="mt-3 leading-6 text-gray-600">
+                        {produtoSelecionado.descricao}
+                      </p>
+                    )}
+
+                    <p className="mt-4 text-xl font-bold text-red-600">
+                      R$ {produtoSelecionado.preco.toFixed(2).replace(".", ",")}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={fecharProduto}
+                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="flex-1 p-6">
+                  <div>
+                    <label className="mb-2 block font-semibold text-gray-900">
+                      Observações
+                    </label>
+
+                    <textarea
+                      value={observacaoProduto}
+                      onChange={(evento) =>
+                        setObservacaoProduto(evento.target.value)
+                      }
+                      placeholder="Ex.: sem cebola, molho separado..."
+                      rows={4}
+                      className="w-full resize-none rounded-xl border border-gray-300 p-3 text-gray-900 outline-none focus:border-red-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="border-t border-gray-200 p-6">
+                  <div className="flex flex-col gap-4 sm:flex-row">
+                    <div className="flex h-12 items-center overflow-hidden rounded-xl border border-gray-300">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuantidadeSelecionada((quantidade) =>
+                            Math.max(1, quantidade - 1),
+                          )
+                        }
+                        disabled={quantidadeSelecionada === 1}
+                        className="h-full w-12 cursor-pointer text-xl font-semibold text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300"
+                      >
+                        −
+                      </button>
+
+                      <span className="flex h-full w-12 items-center justify-center font-semibold text-gray-900">
+                        {quantidadeSelecionada}
+                      </span>
 
                       <button
-                        onClick={cadastrarCliente}
-                        disabled={!nomeCliente.trim()}
-                        className="mt-3 w-full cursor-pointer rounded-lg bg-red-600 py-2 font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        type="button"
+                        onClick={() =>
+                          setQuantidadeSelecionada(
+                            (quantidade) => quantidade + 1,
+                          )
+                        }
+                        className="h-full w-12 cursor-pointer text-xl font-semibold text-gray-600 hover:bg-gray-100"
                       >
-                        Cadastrar e continuar
+                        +
                       </button>
                     </div>
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={adicionarProdutoSelecionado}
+                      className="flex flex-1 cursor-pointer items-center justify-between rounded-xl bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700"
+                    >
+                      <span>Adicionar ao pedido</span>
+
+                      <span>
+                        R${" "}
+                        {(produtoSelecionado.preco * quantidadeSelecionada)
+                          .toFixed(2)
+                          .replace(".", ",")}
+                      </span>
+                    </button>
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
-          )}
-        </aside>
-      </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
