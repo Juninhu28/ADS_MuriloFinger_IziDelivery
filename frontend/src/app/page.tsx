@@ -27,7 +27,9 @@ type Endereco = {
   referencia: string | null;
 };
 
-type EtapaCheckout = "identificacao" | "entrega";
+type TipoEntrega = "Entrega" | "Retirada";
+
+type EtapaCheckout = "identificacao" | "entrega" | "pagamento";
 
 export default function Home() {
   const [produtos, setProdutos] = useState<Produto[]>([]);
@@ -39,6 +41,8 @@ export default function Home() {
   const [checkoutAberto, setCheckoutAberto] = useState(false);
   const [etapaCheckout, setEtapaCheckout] =
     useState<EtapaCheckout>("identificacao");
+  const [tipoEntrega, setTipoEntrega] = useState<TipoEntrega | null>(null);
+  const [mostrarNovoEndereco, setMostrarNovoEndereco] = useState(false);
   const [clienteNaoEncontrado, setClienteNaoEncontrado] = useState(false);
   const [enderecos, setEnderecos] = useState<Endereco[]>([]);
   const [enderecoSelecionado, setEnderecoSelecionado] = useState<number | null>(
@@ -129,6 +133,8 @@ export default function Home() {
     setEtapaCheckout("identificacao");
     setClienteEncontrado(false);
     setClienteNaoEncontrado(false);
+    setTipoEntrega(null);
+    setMostrarNovoEndereco(false);
   }
 
   function fecharCheckout() {
@@ -151,7 +157,6 @@ export default function Home() {
       setClienteEncontrado(true);
       setClienteNaoEncontrado(false);
       await carregarEnderecos(cliente.id);
-      setEtapaCheckout("entrega");
       return;
     }
 
@@ -236,6 +241,7 @@ export default function Home() {
       setBairro("");
       setCidade("");
       setReferencia("");
+      setMostrarNovoEndereco(false);
     }
   }
 
@@ -479,7 +485,9 @@ export default function Home() {
         >
           <div
             onClick={(evento) => evento.stopPropagation()}
-            className="w-full max-w-md cursor-default overflow-hidden rounded-2xl bg-white shadow-xl"
+            className={`max-h-[90vh] w-full cursor-default overflow-y-auto rounded-2xl bg-white shadow-xl ${
+              etapaCheckout === "identificacao" ? "max-w-md" : "max-w-2xl"
+            }`}
           >
             {etapaCheckout === "identificacao" && (
               <>
@@ -493,7 +501,48 @@ export default function Home() {
                   </button>
                 </div>
 
-                {!clienteNaoEncontrado ? (
+                {clienteEncontrado ? (
+                  <div className="px-8 pb-8">
+                    <div className="text-center">
+                      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-100 text-2xl">
+                        ✓
+                      </div>
+
+                      <h2 className="mt-5 text-2xl font-bold text-gray-900">
+                        Olá, {nomeCliente}!
+                      </h2>
+
+                      <p className="mt-3 text-gray-500">
+                        Encontramos seu cadastro.
+                      </p>
+
+                      <p className="mt-1 text-sm text-gray-400">{telefone}</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setEtapaCheckout("entrega")}
+                      className="mt-8 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700"
+                    >
+                      Continuar como {nomeCliente}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClienteEncontrado(false);
+                        setClienteId(null);
+                        setNomeCliente("");
+                        setTelefone("");
+                        setEnderecos([]);
+                        setEnderecoSelecionado(null);
+                      }}
+                      className="mt-4 w-full cursor-pointer text-sm font-medium text-gray-500 hover:text-gray-800"
+                    >
+                      Não sou eu
+                    </button>
+                  </div>
+                ) : !clienteNaoEncontrado ? (
                   <div className="px-8 pb-8">
                     <div className="text-center">
                       <h2 className="text-2xl font-bold text-gray-900">
@@ -595,12 +644,12 @@ export default function Home() {
             )}
 
             {etapaCheckout === "entrega" && (
-              <div className="p-8">
+              <div className="p-6 sm:p-8">
                 <div className="flex items-center justify-between">
                   <button
                     type="button"
                     onClick={() => setEtapaCheckout("identificacao")}
-                    className="cursor-pointer text-2xl text-gray-500 hover:text-gray-900"
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100 hover:text-gray-900"
                   >
                     ←
                   </button>
@@ -612,13 +661,13 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={fecharCheckout}
-                    className="cursor-pointer text-2xl text-gray-500 hover:text-gray-900"
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100 hover:text-gray-900"
                   >
                     ×
                   </button>
                 </div>
 
-                <div className="mt-8">
+                <div className="mt-7">
                   <div className="flex items-center">
                     <div className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-sm font-semibold text-white">
                       1
@@ -646,19 +695,299 @@ export default function Home() {
                   </div>
                 </div>
 
-                <div className="mt-8 rounded-xl border border-green-200 bg-green-50 p-4">
-                  <p className="font-semibold text-green-800">
-                    Olá, {nomeCliente}!
-                  </p>
+                <div className="mt-8">
+                  <h3 className="text-lg font-bold text-gray-900">
+                    Como você deseja receber seu pedido?
+                  </h3>
 
-                  <p className="mt-1 text-sm text-green-700">
-                    Identificação concluída.
-                  </p>
+                  <div className="mt-4 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => setTipoEntrega("Entrega")}
+                      className={`w-full cursor-pointer rounded-xl border p-5 text-left transition ${
+                        tipoEntrega === "Entrega"
+                          ? "border-red-500 bg-red-50"
+                          : "border-gray-200 bg-white hover:border-gray-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="font-semibold text-gray-900">
+                            Receber no meu endereço
+                          </p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            O pedido será entregue no endereço selecionado.
+                          </p>
+                        </div>
+
+                        <div
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                            tipoEntrega === "Entrega"
+                              ? "border-red-600"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          {tipoEntrega === "Entrega" && (
+                            <div className="h-3 w-3 rounded-full bg-red-600" />
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTipoEntrega("Retirada")}
+                      className={`w-full cursor-pointer rounded-xl border p-5 text-left transition ${
+                        tipoEntrega === "Retirada"
+                          ? "border-red-500 bg-red-50"
+                          : "border-gray-200 bg-white hover:border-gray-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="font-semibold text-gray-900">
+                            Retirar no estabelecimento
+                          </p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            Você busca o pedido diretamente no estabelecimento.
+                          </p>
+                        </div>
+
+                        <div
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                            tipoEntrega === "Retirada"
+                              ? "border-red-600"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          {tipoEntrega === "Retirada" && (
+                            <div className="h-3 w-3 rounded-full bg-red-600" />
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
                 </div>
 
-                <p className="mt-6 text-center text-sm text-gray-500">
-                  Agora vamos configurar entrega ou retirada.
-                </p>
+                {tipoEntrega === "Entrega" && (
+                  <div className="mt-8 border-t border-gray-200 pt-6">
+                    <div className="flex items-center justify-between gap-4">
+                      <h3 className="font-bold text-gray-900">
+                        Endereço de entrega
+                      </h3>
+
+                      {enderecos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMostrarNovoEndereco((mostrar) => !mostrar)
+                          }
+                          className="cursor-pointer text-sm font-semibold text-red-600 hover:text-red-700"
+                        >
+                          {mostrarNovoEndereco ? "Cancelar" : "+ Novo endereço"}
+                        </button>
+                      )}
+                    </div>
+
+                    {enderecos.length > 0 && (
+                      <div className="mt-4 space-y-3">
+                        {enderecos.map((endereco) => (
+                          <label
+                            key={endereco.id}
+                            className={`flex cursor-pointer items-start gap-4 rounded-xl border p-4 transition ${
+                              enderecoSelecionado === endereco.id
+                                ? "border-red-500 bg-red-50"
+                                : "border-gray-200 hover:border-gray-300"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="endereco-checkout"
+                              checked={enderecoSelecionado === endereco.id}
+                              onChange={() =>
+                                setEnderecoSelecionado(endereco.id)
+                              }
+                              className="mt-1"
+                            />
+
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-gray-900">
+                                {endereco.logradouro}, {endereco.numero}
+                              </p>
+
+                              <p className="mt-1 text-sm text-gray-500">
+                                {endereco.bairro} - {endereco.cidade}
+                              </p>
+
+                              {endereco.complemento && (
+                                <p className="mt-1 text-sm text-gray-500">
+                                  {endereco.complemento}
+                                </p>
+                              )}
+
+                              {endereco.referencia && (
+                                <p className="mt-1 text-sm text-gray-500">
+                                  Referência: {endereco.referencia}
+                                </p>
+                              )}
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
+                    {(enderecos.length === 0 || mostrarNovoEndereco) && (
+                      <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-5">
+                        <h4 className="font-semibold text-gray-900">
+                          {enderecos.length === 0
+                            ? "Cadastre seu endereço"
+                            : "Novo endereço"}
+                        </h4>
+
+                        <div className="mt-4 space-y-3">
+                          <input
+                            value={logradouro}
+                            onChange={(evento) =>
+                              setLogradouro(evento.target.value)
+                            }
+                            placeholder="Rua"
+                            className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900"
+                          />
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <input
+                              value={numero}
+                              onChange={(evento) =>
+                                setNumero(evento.target.value)
+                              }
+                              placeholder="Número"
+                              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900"
+                            />
+
+                            <input
+                              value={complemento}
+                              onChange={(evento) =>
+                                setComplemento(evento.target.value)
+                              }
+                              placeholder="Complemento"
+                              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900"
+                            />
+                          </div>
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <input
+                              value={bairro}
+                              onChange={(evento) =>
+                                setBairro(evento.target.value)
+                              }
+                              placeholder="Bairro"
+                              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900"
+                            />
+
+                            <input
+                              value={cidade}
+                              onChange={(evento) =>
+                                setCidade(evento.target.value)
+                              }
+                              placeholder="Cidade"
+                              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900"
+                            />
+                          </div>
+
+                          <input
+                            value={referencia}
+                            onChange={(evento) =>
+                              setReferencia(evento.target.value)
+                            }
+                            placeholder="Referência"
+                            className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900"
+                          />
+
+                          <button
+                            type="button"
+                            onClick={cadastrarEndereco}
+                            disabled={
+                              !logradouro || !numero || !bairro || !cidade
+                            }
+                            className="w-full cursor-pointer rounded-lg bg-gray-900 py-3 font-semibold text-white hover:bg-black disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Salvar endereço
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {tipoEntrega === "Retirada" && (
+                  <div className="mt-8 border-t border-gray-200 pt-6">
+                    <h3 className="font-bold text-gray-900">
+                      Retirada no estabelecimento
+                    </h3>
+
+                    <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-5">
+                      <p className="font-semibold text-gray-900">
+                        Local de retirada
+                      </p>
+
+                      <p className="mt-2 text-sm leading-6 text-gray-500">
+                        Os dados do estabelecimento serão exibidos aqui assim
+                        que configurarmos o cadastro do estabelecimento no
+                        iziDelivery.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setEtapaCheckout("pagamento")}
+                  disabled={
+                    !tipoEntrega ||
+                    (tipoEntrega === "Entrega" && !enderecoSelecionado)
+                  }
+                  className="mt-8 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Continuar
+                </button>
+              </div>
+            )}
+
+            {etapaCheckout === "pagamento" && (
+              <div className="p-8">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => setEtapaCheckout("entrega")}
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100"
+                  >
+                    ←
+                  </button>
+
+                  <h2 className="text-xl font-semibold text-gray-900">
+                    Pagamento
+                  </h2>
+
+                  <button
+                    type="button"
+                    onClick={fecharCheckout}
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-2xl text-gray-500 hover:bg-gray-100"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="mt-10 rounded-xl border border-gray-200 bg-gray-50 p-6 text-center">
+                  <p className="font-semibold text-gray-900">
+                    Etapa de entrega concluída.
+                  </p>
+
+                  <p className="mt-2 text-sm text-gray-500">
+                    PIX e dinheiro entram no próximo ajuste.
+                  </p>
+                </div>
               </div>
             )}
           </div>
