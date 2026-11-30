@@ -1,4 +1,11 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    UploadFile,
+    File,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from uuid import uuid4
@@ -33,11 +40,41 @@ app.mount(
     name="uploads",
 )
 
+
+class GerenciadorPedidos:
+    def __init__(self):
+        self.conexoes: list[WebSocket] = []
+
+    async def conectar(self, websocket: WebSocket):
+        await websocket.accept()
+        self.conexoes.append(websocket)
+
+    def desconectar(self, websocket: WebSocket):
+        if websocket in self.conexoes:
+            self.conexoes.remove(websocket)
+
+    async def transmitir(self, mensagem: dict):
+        desconectadas = []
+
+        for conexao in self.conexoes:
+            try:
+                await conexao.send_json(mensagem)
+            except Exception:
+                desconectadas.append(conexao)
+
+        for conexao in desconectadas:
+            self.desconectar(conexao)
+
+
+gerenciador_pedidos = GerenciadorPedidos()
+
+
 class ProdutoNovo(BaseModel):
     nome: str = Field(min_length=1, max_length=150)
     descricao: str | None = None
     preco: float = Field(gt=0)
     imagem_url: str | None = None
+
 
 class ProdutoEdicao(BaseModel):
     nome: str = Field(min_length=1, max_length=150)
@@ -45,13 +82,16 @@ class ProdutoEdicao(BaseModel):
     preco: float = Field(gt=0)
     imagem_url: str | None = None
 
+
 class ProdutoStatus(BaseModel):
     ativo: bool
+
 
 class ItemPedidoNovo(BaseModel):
     produto_id: int
     quantidade: int = Field(gt=0)
     observacao: str | None = None
+
 
 def normalizar_telefone(telefone: str) -> str:
     telefone_normalizado = re.sub(r"\D", "", telefone)
@@ -67,12 +107,15 @@ def normalizar_telefone(telefone: str) -> str:
 
     return telefone_normalizado
 
+
 class ClienteNovo(BaseModel):
     telefone: str = Field(min_length=10, max_length=20)
     nome: str = Field(min_length=2, max_length=150)
 
+
 class ClienteEdicao(BaseModel):
-    nome: str = Field(min_length=2, max_length=150)    
+    nome: str = Field(min_length=2, max_length=150)
+
 
 class EnderecoNovo(BaseModel):
     cliente_id: int
@@ -83,10 +126,14 @@ class EnderecoNovo(BaseModel):
     cidade: str = Field(min_length=2, max_length=100)
     referencia: str | None = None
 
+
 class PedidoNovo(BaseModel):
     cliente_id: int
-    endereco_id: int
+    tipo_entrega: Literal["Entrega", "Retirada"]
+    forma_pagamento: Literal["Pix", "Dinheiro"]
+    endereco_id: int | None = None
     itens: list[ItemPedidoNovo]
+
 
 class AtualizacaoStatusPedido(BaseModel):
     status: Literal[
@@ -100,9 +147,22 @@ class AtualizacaoStatusPedido(BaseModel):
         "Cancelado",
     ]
 
+
 @app.get("/api/health")
 def verificar_api():
     return {"status": "ok"}
+
+
+@app.websocket("/ws/pedidos")
+async def websocket_pedidos(websocket: WebSocket):
+    await gerenciador_pedidos.conectar(websocket)
+
+    try:
+        while True:
+            await websocket.receive_text()
+
+    except WebSocketDisconnect:
+        gerenciador_pedidos.desconectar(websocket)
 
 
 @app.get("/api/produtos")
@@ -110,8 +170,7 @@ def listar_produtos():
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
 
-    cursor.execute(
-        """
+    cursor.execute("""
         SELECT
             id,
             nome,
@@ -121,8 +180,7 @@ def listar_produtos():
         FROM produto
         WHERE ativo = TRUE
         ORDER BY nome
-        """
-    )
+        """)
 
     produtos = cursor.fetchall()
 
@@ -131,13 +189,13 @@ def listar_produtos():
 
     return produtos
 
+
 @app.get("/api/estabelecimento/produtos")
 def listar_produtos_estabelecimento():
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
 
-    cursor.execute(
-        """
+    cursor.execute("""
         SELECT
             id,
             nome,
@@ -147,8 +205,7 @@ def listar_produtos_estabelecimento():
             ativo
         FROM produto
         ORDER BY nome
-        """
-    )
+        """)
 
     produtos = cursor.fetchall()
 
@@ -156,6 +213,7 @@ def listar_produtos_estabelecimento():
     conexao.close()
 
     return produtos
+
 
 @app.post("/api/produtos/upload-imagem", status_code=201)
 async def upload_imagem_produto(imagem: UploadFile = File(...)):
@@ -182,9 +240,8 @@ async def upload_imagem_produto(imagem: UploadFile = File(...)):
     finally:
         await imagem.close()
 
-    return {
-        "imagem_url": f"/uploads/produtos/{nome_arquivo}"
-    }
+    return {"imagem_url": f"/uploads/produtos/{nome_arquivo}"}
+
 
 @app.post("/api/produtos", status_code=201)
 def cadastrar_produto(produto: ProdutoNovo):
@@ -192,7 +249,7 @@ def cadastrar_produto(produto: ProdutoNovo):
     cursor = conexao.cursor()
 
     cursor.execute(
-    """
+        """
     INSERT INTO produto (
         estabelecimento_id,
         nome,
@@ -202,14 +259,14 @@ def cadastrar_produto(produto: ProdutoNovo):
     )
     VALUES (%s, %s, %s, %s, %s)
     """,
-    (
-        1,
-        produto.nome,
-        produto.descricao,
-        produto.preco,
-        produto.imagem_url,
-    ),
-)
+        (
+            1,
+            produto.nome,
+            produto.descricao,
+            produto.preco,
+            produto.imagem_url,
+        ),
+    )
 
     conexao.commit()
 
@@ -225,8 +282,9 @@ def cadastrar_produto(produto: ProdutoNovo):
         "preco": produto.preco,
     }
 
+
 @app.post("/api/pedidos", status_code=201)
-def criar_pedido(pedido: PedidoNovo):
+async def criar_pedido(pedido: PedidoNovo):
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
 
@@ -234,33 +292,42 @@ def criar_pedido(pedido: PedidoNovo):
         itens_processados = []
         total = 0
 
-        cursor.execute(
-            """
-            SELECT
-                id,
-                logradouro,
-                numero,
-                complemento,
-                bairro,
-                cidade,
-                referencia
-            FROM endereco_cliente
-            WHERE id = %s
-              AND cliente_id = %s
-            """,
-            (
-                pedido.endereco_id,
-                pedido.cliente_id,
-            ),
-        )
+        endereco = None
 
-        endereco = cursor.fetchone()
+        if pedido.tipo_entrega == "Entrega":
+            if pedido.endereco_id is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Selecione um endereço de entrega",
+                )
 
-        if endereco is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Endereço não encontrado para este cliente",
+            cursor.execute(
+                """
+                SELECT
+                    id,
+                    logradouro,
+                    numero,
+                    complemento,
+                    bairro,
+                    cidade,
+                    referencia
+                FROM endereco_cliente
+                WHERE id = %s
+                  AND cliente_id = %s
+                """,
+                (
+                    pedido.endereco_id,
+                    pedido.cliente_id,
+                ),
             )
+
+            endereco = cursor.fetchone()
+
+            if endereco is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Endereço não encontrado para este cliente",
+                )
 
         for item in pedido.itens:
             cursor.execute(
@@ -298,6 +365,8 @@ def criar_pedido(pedido: PedidoNovo):
                 estabelecimento_id,
                 cliente_id,
                 status,
+                tipo_entrega,
+                forma_pagamento,
                 total,
                 endereco_logradouro,
                 endereco_numero,
@@ -306,19 +375,21 @@ def criar_pedido(pedido: PedidoNovo):
                 endereco_cidade,
                 endereco_referencia
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 1,
                 pedido.cliente_id,
                 "Aguardando Confirmação",
+                pedido.tipo_entrega,
+                pedido.forma_pagamento,
                 total,
-                endereco["logradouro"],
-                endereco["numero"],
-                endereco["complemento"],
-                endereco["bairro"],
-                endereco["cidade"],
-                endereco["referencia"],
+                endereco["logradouro"] if endereco else None,
+                endereco["numero"] if endereco else None,
+                endereco["complemento"] if endereco else None,
+                endereco["bairro"] if endereco else None,
+                endereco["cidade"] if endereco else None,
+                endereco["referencia"] if endereco else None,
             ),
         )
 
@@ -336,20 +407,29 @@ def criar_pedido(pedido: PedidoNovo):
                 )
                 VALUES (%s, %s, %s, %s, %s)
                 """,
-            (
+                (
                     pedido_id,
                     item["produto_id"],
                     item["quantidade"],
                     item["preco_unitario"],
                     item["observacao"],
-            ),
-        )
+                ),
+            )
 
         conexao.commit()
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "novo_pedido",
+                "pedido_id": pedido_id,
+            }
+        )
 
         return {
             "id": pedido_id,
             "status": "Aguardando Confirmação",
+            "tipo_entrega": pedido.tipo_entrega,
+            "forma_pagamento": pedido.forma_pagamento,
             "total": float(total),
         }
 
@@ -361,17 +441,19 @@ def criar_pedido(pedido: PedidoNovo):
         cursor.close()
         conexao.close()
 
+
 @app.get("/api/pedidos")
 def listar_pedidos():
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
 
-    cursor.execute(
-        """
+    cursor.execute("""
         SELECT
             pedido.id,
             cliente.nome AS cliente,
             pedido.status,
+            pedido.tipo_entrega,
+            pedido.forma_pagamento,
             CAST(pedido.total AS DOUBLE) AS total,
             pedido.criado_em,
             pedido.endereco_logradouro,
@@ -384,8 +466,7 @@ def listar_pedidos():
         INNER JOIN cliente
             ON pedido.cliente_id = cliente.id
         ORDER BY pedido.id DESC
-        """
-    )
+        """)
 
     pedidos = cursor.fetchall()
 
@@ -394,8 +475,9 @@ def listar_pedidos():
 
     return pedidos
 
+
 @app.patch("/api/pedidos/{pedido_id}/status")
-def atualizar_status_pedido(
+async def atualizar_status_pedido(
     pedido_id: int,
     dados: AtualizacaoStatusPedido,
 ):
@@ -454,6 +536,14 @@ def atualizar_status_pedido(
 
         conexao.commit()
 
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "status_pedido_atualizado",
+                "pedido_id": pedido_id,
+                "status": dados.status,
+            }
+        )
+
         return {
             "id": pedido_id,
             "status": dados.status,
@@ -469,7 +559,8 @@ def atualizar_status_pedido(
 
     finally:
         cursor.close()
-        conexao.close() 
+        conexao.close()
+
 
 @app.get("/api/pedidos/{pedido_id}/itens")
 def listar_itens_pedido(pedido_id: int):
@@ -525,6 +616,7 @@ def listar_itens_pedido(pedido_id: int):
 
     return itens
 
+
 @app.put("/api/produtos/{produto_id}")
 def editar_produto(produto_id: int, produto: ProdutoEdicao):
     conexao = conectar_banco()
@@ -569,6 +661,7 @@ def editar_produto(produto_id: int, produto: ProdutoEdicao):
         "preco": produto.preco,
     }
 
+
 @app.patch("/api/produtos/{produto_id}/status")
 def alterar_status_produto(
     produto_id: int,
@@ -608,6 +701,7 @@ def alterar_status_produto(
         "ativo": dados.ativo,
     }
 
+
 @app.get("/api/clientes/telefone/{telefone}")
 def buscar_cliente_por_telefone(telefone: str):
     telefone_normalizado = normalizar_telefone(telefone)
@@ -639,6 +733,7 @@ def buscar_cliente_por_telefone(telefone: str):
         )
 
     return cliente
+
 
 @app.post("/api/clientes", status_code=201)
 def cadastrar_cliente(cliente: ClienteNovo):
@@ -698,6 +793,7 @@ def cadastrar_cliente(cliente: ClienteNovo):
         cursor.close()
         conexao.close()
 
+
 @app.patch("/api/clientes/{cliente_id}")
 def editar_cliente(cliente_id: int, cliente: ClienteEdicao):
     nome = cliente.nome.strip()
@@ -748,7 +844,8 @@ def editar_cliente(cliente_id: int, cliente: ClienteEdicao):
 
     finally:
         cursor.close()
-        conexao.close()        
+        conexao.close()
+
 
 @app.post("/api/enderecos", status_code=201)
 def cadastrar_endereco(endereco: EnderecoNovo):
@@ -797,6 +894,7 @@ def cadastrar_endereco(endereco: EnderecoNovo):
         "referencia": endereco.referencia,
     }
 
+
 @app.get("/api/clientes/{cliente_id}/enderecos")
 def listar_enderecos_cliente(cliente_id: int):
     conexao = conectar_banco()
@@ -825,4 +923,4 @@ def listar_enderecos_cliente(cliente_id: int):
     cursor.close()
     conexao.close()
 
-    return enderecos               
+    return enderecos

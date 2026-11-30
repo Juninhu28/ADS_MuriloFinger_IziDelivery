@@ -31,12 +31,25 @@ type TipoEntrega = "Entrega" | "Retirada";
 
 type FormaPagamento = "Pix" | "Dinheiro";
 
-type EtapaCheckout = "identificacao" | "entrega" | "pagamento" | "confirmacao";
+type EtapaCheckout =
+  | "identificacao"
+  | "entrega"
+  | "pagamento"
+  | "confirmacao"
+  | "pedido_enviado";
 
 type ClienteSessao = {
   id: number;
   nome: string;
   telefone: string;
+};
+
+type PedidoCriado = {
+  id: number;
+  status: string;
+  tipo_entrega: TipoEntrega;
+  forma_pagamento: FormaPagamento;
+  total: number;
 };
 
 export default function Home() {
@@ -54,6 +67,8 @@ export default function Home() {
   const [checkoutAberto, setCheckoutAberto] = useState(false);
   const [etapaCheckout, setEtapaCheckout] =
     useState<EtapaCheckout>("identificacao");
+  const [pedidoCriado, setPedidoCriado] = useState<PedidoCriado | null>(null);
+  const [enviandoPedido, setEnviandoPedido] = useState(false);
   const [tipoEntrega, setTipoEntrega] = useState<TipoEntrega | null>(null);
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento | null>(
     null,
@@ -409,8 +424,17 @@ export default function Home() {
   }
 
   async function finalizarPedido() {
-    if (!clienteId || !enderecoSelecionado) {
-      alert("Selecione um cliente e um endereço de entrega.");
+    if (!clienteId || !tipoEntrega || !formaPagamento) {
+      alert("Preencha as informações do pedido.");
+      return;
+    }
+
+    if (tipoEntrega === "Entrega" && !enderecoSelecionado) {
+      alert("Selecione um endereço de entrega.");
+      return;
+    }
+
+    if (enviandoPedido) {
       return;
     }
 
@@ -420,44 +444,61 @@ export default function Home() {
       observacao: item.observacao || null,
     }));
 
-    const resposta = await fetch("http://127.0.0.1:8000/api/pedidos", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        cliente_id: clienteId,
-        endereco_id: enderecoSelecionado,
-        itens: itensAgrupados,
-      }),
-    });
+    setEnviandoPedido(true);
 
-    if (resposta.ok) {
-      const pedido = await resposta.json();
+    try {
+      const resposta = await fetch("http://127.0.0.1:8000/api/pedidos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          cliente_id: clienteId,
+          tipo_entrega: tipoEntrega,
+          forma_pagamento: formaPagamento,
+          endereco_id: tipoEntrega === "Entrega" ? enderecoSelecionado : null,
+          itens: itensAgrupados,
+        }),
+      });
 
-      alert(
-        `Pedido #${pedido.id} criado com sucesso!\nStatus: ${pedido.status}\nTotal: R$ ${pedido.total
-          .toFixed(2)
-          .replace(".", ",")}`,
-      );
+      if (!resposta.ok) {
+        const erro = await resposta.json().catch(() => null);
 
+        alert(erro?.detail || "Não foi possível enviar o pedido.");
+
+        return;
+      }
+
+      const pedido: PedidoCriado = await resposta.json();
+
+      setPedidoCriado(pedido);
       setCarrinho([]);
-      setCheckoutAberto(false);
-      setEtapaCheckout("identificacao");
-      setTelefone("");
-      setClienteId(null);
-      setNomeCliente("");
-      setClienteEncontrado(false);
-      setClienteNaoEncontrado(false);
-      setEnderecos([]);
-      setEnderecoSelecionado(null);
+      setEtapaCheckout("pedido_enviado");
+    } catch (erro) {
+      console.error(erro);
+      alert("Não foi possível enviar o pedido.");
+    } finally {
+      setEnviandoPedido(false);
     }
+  }
+
+  function fecharPedidoEnviado() {
+    setCheckoutAberto(false);
+    setEtapaCheckout("identificacao");
+    setPedidoCriado(null);
+    setTipoEntrega(null);
+    setFormaPagamento(null);
+    setMostrarNovoEndereco(false);
+    setEnderecoSelecionado(null);
   }
 
   const totalCarrinho = carrinho.reduce(
     (total, item) => total + item.produto.preco * item.quantidade,
     0,
   );
+
+  const enderecoConfirmacao =
+    enderecos.find((endereco) => endereco.id === enderecoSelecionado) ?? null;
 
   function alterarQuantidadeCarrinho(indice: number, quantidade: number) {
     if (quantidade < 1) {
@@ -1392,18 +1433,335 @@ export default function Home() {
                   </button>
                 </div>
 
-                <div className="mt-8 rounded-xl border border-gray-200 bg-gray-50 p-6">
-                  <p className="font-semibold text-gray-900">
-                    Pagamento selecionado
-                  </p>
+                <div className="mt-7">
+                  <div className="flex items-center">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-600 text-sm font-semibold text-white">
+                      ✓
+                    </div>
 
-                  <p className="mt-2 text-gray-600">{formaPagamento}</p>
+                    <div className="h-1 flex-1 bg-green-600" />
+
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-600 text-sm font-semibold text-white">
+                      ✓
+                    </div>
+
+                    <div className="h-1 flex-1 bg-red-600" />
+
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-sm font-semibold text-white">
+                      3
+                    </div>
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-3 text-center text-xs">
+                    <span className="font-medium text-green-600">Entrega</span>
+
+                    <span className="font-medium text-green-600">
+                      Pagamento
+                    </span>
+
+                    <span className="font-medium text-red-600">
+                      Confirmação
+                    </span>
+                  </div>
                 </div>
 
-                <p className="mt-6 text-center text-sm text-gray-500">
-                  No próximo ajuste vamos montar aqui o resumo completo do
-                  pedido antes do envio.
+                <div className="mt-8">
+                  <h3 className="text-xl font-bold text-gray-900">
+                    Revise seu pedido
+                  </h3>
+
+                  <p className="mt-2 text-sm text-gray-500">
+                    Confira as informações antes de enviar para o
+                    estabelecimento.
+                  </p>
+                </div>
+
+                <div className="mt-6 rounded-xl border border-gray-200 p-5">
+                  <p className="text-sm font-medium text-gray-500">Cliente</p>
+
+                  <p className="mt-2 font-semibold text-gray-900">
+                    {nomeCliente}
+                  </p>
+
+                  <p className="mt-1 text-sm text-gray-500">
+                    {formatarTelefone(telefone)}
+                  </p>
+                </div>
+
+                <div className="mt-4 rounded-xl border border-gray-200 p-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-gray-500">
+                        {tipoEntrega === "Entrega" ? "Entrega" : "Retirada"}
+                      </p>
+
+                      {tipoEntrega === "Entrega" && enderecoConfirmacao && (
+                        <div className="mt-2">
+                          <p className="font-semibold text-gray-900">
+                            {enderecoConfirmacao.logradouro},{" "}
+                            {enderecoConfirmacao.numero}
+                          </p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            {enderecoConfirmacao.bairro} -{" "}
+                            {enderecoConfirmacao.cidade}
+                          </p>
+
+                          {enderecoConfirmacao.complemento && (
+                            <p className="mt-1 text-sm text-gray-500">
+                              {enderecoConfirmacao.complemento}
+                            </p>
+                          )}
+
+                          {enderecoConfirmacao.referencia && (
+                            <p className="mt-1 text-sm text-gray-500">
+                              Referência: {enderecoConfirmacao.referencia}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {tipoEntrega === "Retirada" && (
+                        <div className="mt-2">
+                          <p className="font-semibold text-gray-900">
+                            Retirar no estabelecimento
+                          </p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            Os dados do local de retirada serão configurados
+                            posteriormente.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setEtapaCheckout("entrega")}
+                      className="shrink-0 cursor-pointer text-sm font-semibold text-red-600 hover:text-red-700"
+                    >
+                      Alterar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 rounded-xl border border-gray-200 p-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-gray-500">
+                        Pagamento
+                      </p>
+
+                      <p className="mt-2 font-semibold text-gray-900">
+                        {formaPagamento === "Pix" ? "PIX" : "Dinheiro"}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setEtapaCheckout("pagamento")}
+                      className="cursor-pointer text-sm font-semibold text-red-600 hover:text-red-700"
+                    >
+                      Alterar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 rounded-xl border border-gray-200 p-5">
+                  <h4 className="font-bold text-gray-900">Itens do pedido</h4>
+
+                  <div className="mt-4 space-y-4">
+                    {carrinho.map((item, indice) => (
+                      <div
+                        key={`${item.produto.id}-${indice}`}
+                        className="flex items-start justify-between gap-5 border-b border-gray-100 pb-4 last:border-b-0 last:pb-0"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium text-gray-900">
+                            {item.quantidade}x {item.produto.nome}
+                          </p>
+
+                          <p className="mt-1 text-sm text-gray-500">
+                            R$ {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
+                            cada
+                          </p>
+
+                          {item.observacao && (
+                            <p className="mt-2 break-words text-sm text-gray-600">
+                              <span className="font-medium">Observação:</span>{" "}
+                              {item.observacao}
+                            </p>
+                          )}
+                        </div>
+
+                        <p className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
+                          R${" "}
+                          {(item.produto.preco * item.quantidade)
+                            .toFixed(2)
+                            .replace(".", ",")}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-5 rounded-xl bg-gray-50 p-5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-600">Subtotal</span>
+
+                    <span className="font-medium text-gray-900">
+                      R$ {totalCarrinho.toFixed(2).replace(".", ",")}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between border-t border-gray-200 pt-4">
+                    <span className="text-lg font-bold text-gray-900">
+                      Total
+                    </span>
+
+                    <span className="text-2xl font-bold text-red-600">
+                      R$ {totalCarrinho.toFixed(2).replace(".", ",")}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={finalizarPedido}
+                  disabled={enviandoPedido}
+                  className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 text-lg font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {enviandoPedido ? "Enviando pedido..." : "Enviar pedido"}
+                </button>
+
+                <p className="mt-3 text-center text-xs text-gray-400">
+                  Ao enviar, o pedido será encaminhado ao estabelecimento para
+                  confirmação.
                 </p>
+              </div>
+            )}
+
+            {etapaCheckout === "pedido_enviado" && pedidoCriado && (
+              <div className="p-6 sm:p-8">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={fecharPedidoEnviado}
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="mx-auto max-w-lg text-center">
+                  <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-green-100 text-4xl font-bold text-green-600">
+                    ✓
+                  </div>
+
+                  <h2 className="mt-6 text-3xl font-bold text-gray-900">
+                    Pedido enviado!
+                  </h2>
+
+                  <p className="mt-3 text-gray-500">
+                    Seu pedido foi enviado ao estabelecimento e está aguardando
+                    confirmação.
+                  </p>
+
+                  <div className="mt-6 inline-flex rounded-full bg-yellow-100 px-4 py-2 text-sm font-semibold text-yellow-800">
+                    {pedidoCriado.status}
+                  </div>
+                </div>
+
+                <div className="mt-8 rounded-2xl border border-gray-200 bg-gray-50 p-6">
+                  <div className="flex items-center justify-between border-b border-gray-200 pb-5">
+                    <div>
+                      <p className="text-sm text-gray-500">Número do pedido</p>
+
+                      <p className="mt-1 text-2xl font-bold text-gray-900">
+                        #{pedidoCriado.id}
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="text-sm text-gray-500">Total</p>
+
+                      <p className="mt-1 text-2xl font-bold text-red-600">
+                        R$ {pedidoCriado.total.toFixed(2).replace(".", ",")}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 grid gap-5 sm:grid-cols-2">
+                    <div>
+                      <p className="text-sm font-medium text-gray-500">
+                        Recebimento
+                      </p>
+
+                      <p className="mt-1 font-semibold text-gray-900">
+                        {pedidoCriado.tipo_entrega === "Entrega"
+                          ? "Tele-entrega"
+                          : "Retirada no estabelecimento"}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-sm font-medium text-gray-500">
+                        Pagamento
+                      </p>
+
+                      <p className="mt-1 font-semibold text-gray-900">
+                        {pedidoCriado.forma_pagamento === "Pix"
+                          ? "PIX"
+                          : "Dinheiro"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {pedidoCriado.tipo_entrega === "Entrega" &&
+                    enderecoConfirmacao && (
+                      <div className="mt-5 border-t border-gray-200 pt-5">
+                        <p className="text-sm font-medium text-gray-500">
+                          Entregar em
+                        </p>
+
+                        <p className="mt-2 font-semibold text-gray-900">
+                          {enderecoConfirmacao.logradouro},{" "}
+                          {enderecoConfirmacao.numero}
+                        </p>
+
+                        <p className="mt-1 text-sm text-gray-500">
+                          {enderecoConfirmacao.bairro} -{" "}
+                          {enderecoConfirmacao.cidade}
+                        </p>
+                      </div>
+                    )}
+
+                  {pedidoCriado.tipo_entrega === "Retirada" && (
+                    <div className="mt-5 border-t border-gray-200 pt-5">
+                      <p className="text-sm font-medium text-gray-500">
+                        Retirada
+                      </p>
+
+                      <p className="mt-2 font-semibold text-gray-900">
+                        Cliente retira no estabelecimento
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-center">
+                  <p className="text-sm text-blue-800">
+                    Guarde o número do pedido para acompanhar o andamento.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fecharPedidoEnviado}
+                  className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700"
+                >
+                  Voltar ao cardápio
+                </button>
               </div>
             )}
           </div>

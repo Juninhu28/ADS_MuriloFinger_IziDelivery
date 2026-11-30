@@ -23,6 +23,7 @@ type ItemPedido = {
   quantidade: number;
   preco_unitario: number;
   subtotal: number;
+  observacao: string | null;
 };
 
 export default function PedidosEstabelecimento() {
@@ -36,6 +37,8 @@ export default function PedidosEstabelecimento() {
   const [carregandoItens, setCarregandoItens] = useState<number | null>(null);
   const [visao, setVisao] = useState<"andamento" | "historico">("andamento");
   const [filtroStatus, setFiltroStatus] = useState("Todos");
+  const [pedidoNovoId, setPedidoNovoId] = useState<number | null>(null);
+  const [somNovosPedidos, setSomNovosPedidos] = useState(true);
 
   async function carregarPedidos() {
     try {
@@ -75,6 +78,14 @@ export default function PedidosEstabelecimento() {
     if (resposta.ok) {
       carregarPedidos();
     }
+  }
+
+  async function confirmarPedido(pedidoId: number) {
+    await atualizarStatus(pedidoId, "Confirmado");
+  }
+
+  async function recusarPedido(pedidoId: number) {
+    await atualizarStatus(pedidoId, "Recusado");
   }
 
   async function alternarItens(pedidoId: number) {
@@ -138,9 +149,114 @@ export default function PedidosEstabelecimento() {
     }
   }
 
+  function tocarSomNovoPedido() {
+    try {
+      const contexto = new AudioContext();
+      const oscilador = contexto.createOscillator();
+      const volume = contexto.createGain();
+
+      oscilador.frequency.setValueAtTime(880, contexto.currentTime);
+
+      volume.gain.setValueAtTime(0.15, contexto.currentTime);
+
+      volume.gain.exponentialRampToValueAtTime(
+        0.001,
+        contexto.currentTime + 0.4,
+      );
+
+      oscilador.connect(volume);
+      volume.connect(contexto.destination);
+
+      oscilador.start();
+      oscilador.stop(contexto.currentTime + 0.4);
+
+      oscilador.onended = () => {
+        contexto.close();
+      };
+    } catch (erro) {
+      console.error("Não foi possível reproduzir o som.", erro);
+    }
+  }
+
+  function alternarSomPedidos() {
+    setSomNovosPedidos((somAtual) => {
+      const novoValor = !somAtual;
+
+      localStorage.setItem("izidelivery_som_pedidos", String(novoValor));
+
+      return novoValor;
+    });
+  }
+
+  useEffect(() => {
+    const configuracao = localStorage.getItem("izidelivery_som_pedidos");
+
+    if (configuracao !== null) {
+      setSomNovosPedidos(configuracao === "true");
+    }
+  }, []);
+
   useEffect(() => {
     carregarPedidos();
   }, []);
+
+  useEffect(() => {
+    let websocket: WebSocket | null = null;
+    let tentativaReconexao: ReturnType<typeof setTimeout> | null = null;
+
+    let ativo = true;
+
+    function conectarWebSocket() {
+      websocket = new WebSocket("ws://127.0.0.1:8000/ws/pedidos");
+
+      websocket.onmessage = async (evento) => {
+        const mensagem = JSON.parse(evento.data);
+
+        if (mensagem.tipo === "status_pedido_atualizado") {
+          await carregarPedidos();
+          return;
+        }
+
+        if (mensagem.tipo !== "novo_pedido") {
+          return;
+        }
+
+        await carregarPedidos();
+
+        setPedidoNovoId(mensagem.pedido_id);
+
+        if (somNovosPedidos) {
+          tocarSomNovoPedido();
+        }
+
+        setTimeout(() => {
+          setPedidoNovoId((pedidoAtual) =>
+            pedidoAtual === mensagem.pedido_id ? null : pedidoAtual,
+          );
+        }, 5000);
+      };
+
+      websocket.onclose = () => {
+        if (!ativo) {
+          return;
+        }
+
+        tentativaReconexao = setTimeout(conectarWebSocket, 2000);
+      };
+    }
+
+    conectarWebSocket();
+
+    return () => {
+      ativo = false;
+
+      if (tentativaReconexao) {
+        clearTimeout(tentativaReconexao);
+      }
+
+      websocket?.close();
+    };
+  }, [somNovosPedidos]);
 
   const statusFinalizados = ["Concluído", "Recusado", "Cancelado"];
 
@@ -237,10 +353,11 @@ export default function PedidosEstabelecimento() {
           </div>
 
           <button
-            onClick={carregarPedidos}
-            className="cursor-pointer rounded-lg bg-red-600 px-5 py-2 font-semibold text-white hover:bg-red-700"
+            type="button"
+            onClick={alternarSomPedidos}
+            className="cursor-pointer rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
           >
-            Atualizar pedidos
+            {somNovosPedidos ? "🔔 Som ligado" : "🔕 Som desligado"}
           </button>
         </div>
 
@@ -260,8 +377,23 @@ export default function PedidosEstabelecimento() {
               Nenhum pedido encontrado.
             </div>
           )}
+
           {pedidosFiltrados.map((pedido) => (
-            <div key={pedido.id} className="rounded-xl bg-white p-6 shadow-sm">
+            <div
+              key={pedido.id}
+              className={`rounded-xl bg-white p-6 shadow-sm ${
+                pedidoNovoId === pedido.id
+                  ? "animate-pedido-entrando ring-2 ring-red-500 shadow-lg"
+                  : ""
+              }`}
+            >
+              {pedidoNovoId === pedido.id && (
+                <div className="mb-4 flex items-center gap-2 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" />
+                  Novo pedido recebido
+                </div>
+              )}
+
               <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-3">
@@ -311,6 +443,31 @@ export default function PedidosEstabelecimento() {
                 </div>
 
                 <div className="w-full lg:w-72 lg:shrink-0">
+                  {pedido.status === "Aguardando Confirmação" && (
+                    <div className="mb-5 rounded-xl border border-yellow-200 bg-yellow-50 p-4">
+                      <p className="text-sm font-semibold text-yellow-900">
+                        Este pedido está aguardando sua confirmação
+                      </p>
+
+                      <div className="mt-3 grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => confirmarPedido(pedido.id)}
+                          className="cursor-pointer rounded-lg bg-green-600 px-4 py-3 text-sm font-semibold text-white hover:bg-green-700"
+                        >
+                          Confirmar
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => recusarPedido(pedido.id)}
+                          className="cursor-pointer rounded-lg border border-red-300 bg-white px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-50"
+                        >
+                          Recusar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <label className="mb-1 block text-sm font-medium text-gray-700">
                     Alterar status
                   </label>
@@ -385,6 +542,13 @@ export default function PedidosEstabelecimento() {
                               {item.preco_unitario.toFixed(2).replace(".", ",")}{" "}
                               cada
                             </p>
+
+                            {item.observacao && (
+                              <p className="mt-2 break-words text-sm text-gray-700">
+                                <span className="font-medium">Observação:</span>{" "}
+                                {item.observacao}
+                              </p>
+                            )}
                           </div>
 
                           <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
