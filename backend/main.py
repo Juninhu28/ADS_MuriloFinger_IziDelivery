@@ -15,6 +15,9 @@ from database import conectar_banco
 from pydantic import BaseModel, Field
 from typing import Literal
 import re
+import hashlib
+import hmac
+import secrets
 
 app = FastAPI(title="iziDelivery API")
 
@@ -108,6 +111,32 @@ def normalizar_telefone(telefone: str) -> str:
     return telefone_normalizado
 
 
+def normalizar_email(email: str) -> str:
+    email_normalizado = email.strip().lower()
+
+    if "@" not in email_normalizado or "." not in email_normalizado.split("@")[-1]:
+        raise HTTPException(
+            status_code=400,
+            detail="E-mail inválido",
+        )
+
+    return email_normalizado
+
+
+def gerar_hash_senha(senha: str, salt: str | None = None):
+    if salt is None:
+        salt = secrets.token_hex(16)
+
+    senha_hash = hashlib.pbkdf2_hmac(
+        "sha256",
+        senha.encode(),
+        bytes.fromhex(salt),
+        120000,
+    ).hex()
+
+    return salt, senha_hash
+
+
 class ClienteNovo(BaseModel):
     telefone: str = Field(min_length=10, max_length=20)
     nome: str = Field(min_length=2, max_length=150)
@@ -146,6 +175,30 @@ class AtualizacaoStatusPedido(BaseModel):
         "Recusado",
         "Cancelado",
     ]
+
+    motivo: str | None = Field(
+        default=None,
+        max_length=500,
+    )
+
+
+class CancelamentoPedidoCliente(BaseModel):
+    cliente_id: int
+    motivo: str = Field(
+        min_length=5,
+        max_length=500,
+    )
+
+
+class UsuarioEstabelecimentoCadastro(BaseModel):
+    nome: str = Field(min_length=2, max_length=150)
+    email: str = Field(min_length=5, max_length=190)
+    senha: str = Field(min_length=6, max_length=100)
+
+
+class UsuarioEstabelecimentoLogin(BaseModel):
+    email: str
+    senha: str
 
 
 @app.get("/api/health")
@@ -454,8 +507,27 @@ def listar_pedidos():
             pedido.status,
             pedido.tipo_entrega,
             pedido.forma_pagamento,
+            pedido.motivo_status,
             CAST(pedido.total AS DOUBLE) AS total,
             pedido.criado_em,
+            COALESCE(
+                (
+                    SELECT MAX(historico.alterado_em)
+                    FROM historico_status_pedido AS historico
+                    WHERE historico.pedido_id = pedido.id
+                ),
+                pedido.criado_em
+            ) AS atualizado_em,
+            (
+                SELECT MAX(finalizacao.alterado_em)
+                FROM historico_status_pedido AS finalizacao
+                WHERE finalizacao.pedido_id = pedido.id
+                  AND finalizacao.status IN (
+                      'Concluído',
+                      'Recusado',
+                      'Cancelado'
+                  )
+            ) AS finalizado_em,
             pedido.endereco_logradouro,
             pedido.endereco_numero,
             pedido.endereco_complemento,
@@ -487,7 +559,10 @@ async def atualizar_status_pedido(
     try:
         cursor.execute(
             """
-            SELECT id, status
+            SELECT
+                id,
+                status,
+                tipo_entrega
             FROM pedido
             WHERE id = %s
             """,
@@ -502,20 +577,87 @@ async def atualizar_status_pedido(
                 detail="Pedido não encontrado",
             )
 
-        if pedido["status"] == dados.status:
+        status_atual = pedido["status"]
+        novo_status = dados.status
+
+        if status_atual == novo_status:
             return {
                 "id": pedido_id,
-                "status": dados.status,
+                "status": status_atual,
             }
+
+        tipo_entrega = pedido["tipo_entrega"]
+
+        transicoes = {
+            "Aguardando Confirmação": [
+                "Confirmado",
+                "Recusado",
+            ],
+            "Confirmado": [
+                "Em Preparação",
+                "Cancelado",
+            ],
+            "Em Preparação": [
+                "Pronto",
+                "Cancelado",
+            ],
+            "Pronto": (
+                [
+                    "Saiu para Entrega",
+                    "Cancelado",
+                ]
+                if tipo_entrega == "Entrega"
+                else [
+                    "Concluído",
+                    "Cancelado",
+                ]
+            ),
+            "Saiu para Entrega": [
+                "Concluído",
+                "Cancelado",
+            ],
+            "Concluído": [],
+            "Recusado": [],
+            "Cancelado": [],
+        }
+
+        permitidos = transicoes.get(
+            status_atual,
+            [],
+        )
+
+        if novo_status not in permitidos:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Não é possível alterar de "
+                    f"'{status_atual}' para '{novo_status}'"
+                ),
+            )
+
+        motivo = dados.motivo.strip() if dados.motivo else None
+
+        if novo_status in [
+            "Recusado",
+            "Cancelado",
+        ]:
+            if not motivo or len(motivo) < 5:
+                raise HTTPException(
+                    status_code=400,
+                    detail=("Informe um motivo com pelo menos " "5 caracteres."),
+                )
 
         cursor.execute(
             """
             UPDATE pedido
-            SET status = %s
+            SET
+                status = %s,
+                motivo_status = %s
             WHERE id = %s
             """,
             (
-                dados.status,
+                novo_status,
+                motivo,
                 pedido_id,
             ),
         )
@@ -524,13 +666,15 @@ async def atualizar_status_pedido(
             """
             INSERT INTO historico_status_pedido (
                 pedido_id,
-                status
+                status,
+                motivo
             )
-            VALUES (%s, %s)
+            VALUES (%s, %s, %s)
             """,
             (
                 pedido_id,
-                dados.status,
+                novo_status,
+                motivo,
             ),
         )
 
@@ -540,18 +684,125 @@ async def atualizar_status_pedido(
             {
                 "tipo": "status_pedido_atualizado",
                 "pedido_id": pedido_id,
-                "status": dados.status,
+                "status": novo_status,
+                "motivo": motivo,
+                "origem": "estabelecimento",
             }
         )
 
         return {
             "id": pedido_id,
-            "status": dados.status,
+            "status": novo_status,
+            "motivo": motivo,
         }
 
-    except HTTPException:
+    except Exception:
         conexao.rollback()
         raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.patch("/api/pedidos/{pedido_id}/cancelamento-cliente")
+async def cancelar_pedido_cliente(
+    pedido_id: int,
+    dados: CancelamentoPedidoCliente,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT
+                id,
+                cliente_id,
+                status
+            FROM pedido
+            WHERE id = %s
+            """,
+            (pedido_id,),
+        )
+
+        pedido = cursor.fetchone()
+
+        if pedido is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Pedido não encontrado",
+            )
+
+        if pedido["cliente_id"] != dados.cliente_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Este pedido não pertence ao cliente informado.",
+            )
+
+        status_permitidos = [
+            "Aguardando Confirmação",
+            "Confirmado",
+            "Em Preparação",
+        ]
+
+        if pedido["status"] not in status_permitidos:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "O pedido não pode mais ser cancelado. "
+                    "O preparo já atingiu uma etapa avançada."
+                ),
+            )
+
+        motivo = dados.motivo.strip()
+
+        cursor.execute(
+            """
+            UPDATE pedido
+            SET
+                status = 'Cancelado',
+                motivo_status = %s
+            WHERE id = %s
+            """,
+            (
+                motivo,
+                pedido_id,
+            ),
+        )
+
+        cursor.execute(
+            """
+            INSERT INTO historico_status_pedido (
+                pedido_id,
+                status,
+                motivo
+            )
+            VALUES (%s, 'Cancelado', %s)
+            """,
+            (
+                pedido_id,
+                motivo,
+            ),
+        )
+
+        conexao.commit()
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "status_pedido_atualizado",
+                "pedido_id": pedido_id,
+                "status": "Cancelado",
+                "motivo": motivo,
+                "origem": "cliente",
+            }
+        )
+
+        return {
+            "id": pedido_id,
+            "status": "Cancelado",
+            "motivo": motivo,
+        }
 
     except Exception:
         conexao.rollback()
@@ -924,3 +1175,261 @@ def listar_enderecos_cliente(cliente_id: int):
     conexao.close()
 
     return enderecos
+
+
+@app.post("/api/estabelecimento/cadastro", status_code=201)
+def cadastrar_usuario_estabelecimento(
+    usuario: UsuarioEstabelecimentoCadastro,
+):
+    email = normalizar_email(usuario.email)
+
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT id
+            FROM usuario_estabelecimento
+            WHERE email = %s
+            """,
+            (email,),
+        )
+
+        if cursor.fetchone():
+            raise HTTPException(
+                status_code=409,
+                detail="E-mail já cadastrado",
+            )
+
+        salt, senha_hash = gerar_hash_senha(usuario.senha)
+
+        cursor.execute(
+            """
+            INSERT INTO usuario_estabelecimento (
+                estabelecimento_id,
+                nome,
+                email,
+                senha_hash,
+                senha_salt
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (
+                1,
+                usuario.nome.strip(),
+                email,
+                senha_hash,
+                salt,
+            ),
+        )
+
+        conexao.commit()
+
+        return {
+            "id": cursor.lastrowid,
+            "estabelecimento_id": 1,
+            "nome": usuario.nome.strip(),
+            "email": email,
+        }
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/estabelecimento/login")
+def login_estabelecimento(
+    dados: UsuarioEstabelecimentoLogin,
+):
+    email = normalizar_email(dados.email)
+
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute(
+        """
+        SELECT
+            id,
+            estabelecimento_id,
+            nome,
+            email,
+            senha_hash,
+            senha_salt
+        FROM usuario_estabelecimento
+        WHERE email = %s
+        """,
+        (email,),
+    )
+
+    usuario = cursor.fetchone()
+
+    cursor.close()
+    conexao.close()
+
+    if usuario is None:
+        raise HTTPException(
+            status_code=401,
+            detail="E-mail ou senha incorretos",
+        )
+
+    _, senha_hash = gerar_hash_senha(
+        dados.senha,
+        usuario["senha_salt"],
+    )
+
+    if not hmac.compare_digest(
+        senha_hash,
+        usuario["senha_hash"],
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="E-mail ou senha incorretos",
+        )
+
+    return {
+        "id": usuario["id"],
+        "estabelecimento_id": usuario["estabelecimento_id"],
+        "nome": usuario["nome"],
+        "email": usuario["email"],
+    }
+
+
+@app.get("/api/estabelecimento/resumo")
+def resumo_estabelecimento():
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT
+            (
+                SELECT COUNT(*)
+                FROM pedido
+                WHERE estabelecimento_id = 1
+                  AND status = 'Aguardando Confirmação'
+            ) AS aguardando_confirmacao,
+
+            (
+                SELECT COUNT(*)
+                FROM pedido
+                WHERE estabelecimento_id = 1
+                  AND status IN (
+                      'Confirmado',
+                      'Em Preparação',
+                      'Pronto',
+                      'Saiu para Entrega'
+                  )
+            ) AS pedidos_em_andamento,
+
+            (
+                SELECT COUNT(*)
+                FROM produto
+                WHERE estabelecimento_id = 1
+                  AND ativo = TRUE
+            ) AS produtos_ativos,
+
+            (
+                SELECT COUNT(DISTINCT cliente_id)
+                FROM pedido
+                WHERE estabelecimento_id = 1
+            ) AS clientes
+        """)
+
+    resumo = cursor.fetchone()
+
+    cursor.close()
+    conexao.close()
+
+    return resumo
+
+
+@app.get("/api/estabelecimento/clientes")
+def listar_clientes_estabelecimento():
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT
+            cliente.id,
+            cliente.nome,
+            cliente.telefone,
+            COUNT(pedido.id) AS quantidade_total_pedidos,
+            SUM(
+                CASE
+                    WHEN pedido.status IN (
+                        'Concluído',
+                        'Cancelado',
+                        'Recusado'
+                    )
+                    THEN 1
+                    ELSE 0
+                END
+            ) AS quantidade_historico,
+            MAX(pedido.criado_em) AS ultimo_pedido
+        FROM cliente
+        INNER JOIN pedido
+            ON pedido.cliente_id = cliente.id
+        WHERE pedido.estabelecimento_id = 1
+        GROUP BY
+            cliente.id,
+            cliente.nome,
+            cliente.telefone
+        ORDER BY ultimo_pedido DESC
+        """)
+
+    clientes = cursor.fetchall()
+
+    cursor.close()
+    conexao.close()
+
+    return clientes
+
+
+@app.get("/api/estabelecimento/clientes/{cliente_id}/pedidos")
+def listar_pedidos_cliente(cliente_id: int):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute(
+        """
+        SELECT
+            pedido.id,
+            pedido.status,
+            pedido.tipo_entrega,
+            pedido.forma_pagamento,
+            pedido.motivo_status,
+            CAST(pedido.total AS DOUBLE) AS total,
+            pedido.criado_em,
+            (
+                SELECT MAX(historico.alterado_em)
+                FROM historico_status_pedido AS historico
+                WHERE historico.pedido_id = pedido.id
+                  AND historico.status IN (
+                      'Concluído',
+                      'Cancelado',
+                      'Recusado'
+                  )
+            ) AS finalizado_em
+        FROM pedido
+        WHERE pedido.cliente_id = %s
+          AND pedido.estabelecimento_id = 1
+          AND pedido.status IN (
+              'Concluído',
+              'Cancelado',
+              'Recusado'
+          )
+        ORDER BY pedido.id DESC
+        """,
+        (cliente_id,),
+    )
+
+    pedidos = cursor.fetchall()
+
+    cursor.close()
+    conexao.close()
+
+    return pedidos
