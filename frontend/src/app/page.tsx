@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+
+const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:8000";
+
 type Produto = {
   id: number;
   nome: string;
@@ -14,6 +18,55 @@ type ItemCarrinho = {
   produto: Produto;
   quantidade: number;
   observacao: string;
+};
+
+type ParticipanteCarrinhoColaborativo = {
+  id: number;
+  apelido: string;
+  eh_criador: boolean;
+  status: "Escolhendo" | "Concluido";
+  entrou_em: string;
+  concluido_em: string | null;
+};
+
+type ItemCarrinhoColaborativo = {
+  id: number;
+  participante_id: number;
+  participante_apelido: string;
+  participante_eh_criador: boolean;
+  produto_id: number;
+  produto_nome: string;
+  produto_descricao: string | null;
+  imagem_url: string | null;
+  quantidade: number;
+  observacao: string | null;
+  preco_unitario: number;
+  subtotal: number;
+};
+
+type CarrinhoColaborativo = {
+  id: number;
+  status: "Aberto" | "Finalizando" | "Finalizado" | "Encerrado";
+  criador_nome: string;
+  pedido_id: number | null;
+  criado_em: string;
+  atualizado_em: string;
+  eh_criador: boolean;
+  participante_atual: ParticipanteCarrinhoColaborativo;
+  participantes: ParticipanteCarrinhoColaborativo[];
+  itens: ItemCarrinhoColaborativo[];
+  total: number;
+  concluidos: number;
+  total_participantes: number;
+  todos_concluidos: boolean;
+};
+
+type ConviteCarrinhoColaborativo = {
+  id: number;
+  status: "Aberto" | "Finalizando" | "Finalizado" | "Encerrado";
+  criador_nome: string;
+  total_participantes: number;
+  disponivel_para_entrada: boolean;
 };
 
 type Endereco = {
@@ -64,12 +117,53 @@ export default function Home() {
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
   const [carrinhoCarregado, setCarrinhoCarregado] = useState(false);
+  const [carrinhoColaborativo, setCarrinhoColaborativo] =
+    useState<CarrinhoColaborativo | null>(null);
+  const [sessaoTokenColaborativa, setSessaoTokenColaborativa] = useState("");
+  const [participanteTokenColaborativo, setParticipanteTokenColaborativo] =
+    useState("");
+  const [modalColaborativoAberto, setModalColaborativoAberto] = useState(false);
+  const [erroColaborativo, setErroColaborativo] = useState("");
+  const [carregandoColaborativo, setCarregandoColaborativo] = useState(false);
+  const [adicionandoProdutoColaborativo, setAdicionandoProdutoColaborativo] =
+    useState(false);
+  const [linkCopiado, setLinkCopiado] = useState(false);
+  const [conviteColaborativo, setConviteColaborativo] =
+    useState<ConviteCarrinhoColaborativo | null>(null);
+  const [apelidoColaborativo, setApelidoColaborativo] = useState("");
+  const [carregandoConviteColaborativo, setCarregandoConviteColaborativo] =
+    useState(false);
+  const [erroConviteColaborativo, setErroConviteColaborativo] = useState("");
+  const [confirmacaoConclusaoAberta, setConfirmacaoConclusaoAberta] =
+    useState(false);
+  const [finalizandoParticipacao, setFinalizandoParticipacao] = useState(false);
+  const [participanteParaRemover, setParticipanteParaRemover] =
+    useState<ParticipanteCarrinhoColaborativo | null>(null);
+  const [removendoParticipante, setRemovendoParticipante] = useState(false);
+  const [erroRemocaoParticipante, setErroRemocaoParticipante] = useState("");
+  const [confirmacaoSaidaColaborativa, setConfirmacaoSaidaColaborativa] =
+    useState<"encerrar" | "sair" | null>(null);
+  const [erroSaidaColaborativa, setErroSaidaColaborativa] = useState("");
+  const [avisoColaborativo, setAvisoColaborativo] = useState<{
+    titulo: string;
+    descricao: string;
+  } | null>(null);
+  const sessaoColaborativaBloqueadaRef = useRef("");
   const [telefone, setTelefone] = useState("");
   const [clienteId, setClienteId] = useState<number | null>(null);
   const [nomeCliente, setNomeCliente] = useState("");
   const [clienteEncontrado, setClienteEncontrado] = useState(false);
   const [clienteLogado, setClienteLogado] = useState(false);
   const [menuContaAberto, setMenuContaAberto] = useState(false);
+  const [loginCabecalhoAberto, setLoginCabecalhoAberto] = useState(false);
+  const [telefoneLogin, setTelefoneLogin] = useState("");
+  const [nomeLogin, setNomeLogin] = useState("");
+  const [clienteLoginEncontrado, setClienteLoginEncontrado] =
+    useState<ClienteSessao | null>(null);
+  const [clienteLoginNaoEncontrado, setClienteLoginNaoEncontrado] =
+    useState(false);
+  const [carregandoLogin, setCarregandoLogin] = useState(false);
+  const [erroLogin, setErroLogin] = useState("");
   const [editarPerfilAberto, setEditarPerfilAberto] = useState(false);
   const [nomePerfil, setNomePerfil] = useState("");
   const [checkoutAberto, setCheckoutAberto] = useState(false);
@@ -78,6 +172,13 @@ export default function Home() {
   const [pedidoCriado, setPedidoCriado] = useState<PedidoCriado | null>(null);
   const [notificacaoPedido, setNotificacaoPedido] =
     useState<NotificacaoPedido>(null);
+  const [notificacoesSuportadas, setNotificacoesSuportadas] = useState(false);
+  const [notificacoesAtivas, setNotificacoesAtivas] = useState(false);
+  const [permissaoNotificacoes, setPermissaoNotificacoes] = useState<
+    NotificationPermission | "indisponivel"
+  >("default");
+  const [ativandoNotificacoes, setAtivandoNotificacoes] = useState(false);
+  const [erroNotificacoes, setErroNotificacoes] = useState("");
   const [cancelamentoClienteAberto, setCancelamentoClienteAberto] =
     useState(false);
   const [motivoCancelamentoCliente, setMotivoCancelamentoCliente] =
@@ -112,7 +213,7 @@ export default function Home() {
   const [observacaoProduto, setObservacaoProduto] = useState("");
 
   useEffect(() => {
-    fetch("http://127.0.0.1:8000/api/produtos")
+    fetch(`${API_URL}/api/produtos`)
       .then((resposta) => resposta.json())
       .then((dados) => setProdutos(dados));
   }, []);
@@ -131,9 +232,16 @@ export default function Home() {
       setNomeCliente(cliente.nome);
       setTelefone(cliente.telefone);
       setClienteLogado(true);
+
+      void recuperarPedidoSalvoDoCliente(cliente.id);
+      void recuperarCarrinhoColaborativoDoCriador(cliente.id);
     } catch {
       localStorage.removeItem("izidelivery_cliente");
     }
+  }, []);
+
+  useEffect(() => {
+    void inicializarAcessoColaborativo();
   }, []);
 
   useEffect(() => {
@@ -165,6 +273,155 @@ export default function Home() {
   }, [carrinho, carrinhoCarregado]);
 
   useEffect(() => {
+    const suporteDisponivel =
+      typeof window !== "undefined" &&
+      window.isSecureContext &&
+      "serviceWorker" in navigator &&
+      "PushManager" in window &&
+      "Notification" in window;
+
+    setNotificacoesSuportadas(suporteDisponivel);
+
+    if (!suporteDisponivel) {
+      setPermissaoNotificacoes("indisponivel");
+      return;
+    }
+
+    setPermissaoNotificacoes(Notification.permission);
+  }, []);
+
+  useEffect(() => {
+    if (!pedidoCriado || !clienteId) {
+      return;
+    }
+
+    localStorage.setItem(
+      "izidelivery_pedido_atual",
+      JSON.stringify(pedidoCriado),
+    );
+
+    localStorage.setItem("izidelivery_pedido_cliente_id", String(clienteId));
+  }, [pedidoCriado, clienteId]);
+
+  useEffect(() => {
+    if (!clienteLogado || !clienteId || !pedidoCriado) {
+      return;
+    }
+
+    let cancelado = false;
+
+    fetch(
+      `${API_URL}/api/clientes/${clienteId}/pedidos/${pedidoCriado.id}/acompanhamento`,
+    )
+      .then(async (resposta) => {
+        if (!resposta.ok) {
+          return null;
+        }
+
+        return resposta.json();
+      })
+      .then((pedidoAtualizado) => {
+        if (!cancelado && pedidoAtualizado) {
+          setPedidoCriado(pedidoAtualizado);
+        }
+      })
+      .catch((erro) => {
+        console.error(
+          "Não foi possível atualizar o acompanhamento do pedido.",
+          erro,
+        );
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [clienteLogado, clienteId, pedidoCriado?.id]);
+
+  useEffect(() => {
+    if (
+      !clienteLogado ||
+      !clienteId ||
+      !notificacoesSuportadas ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    ) {
+      return;
+    }
+
+    sincronizarInscricaoPush(clienteId, false);
+  }, [clienteLogado, clienteId, notificacoesSuportadas]);
+
+  useEffect(() => {
+    if (!pedidoCriado || typeof window === "undefined") {
+      return;
+    }
+
+    const parametros = new URLSearchParams(window.location.search);
+    const pedidoUrl = Number(parametros.get("acompanharPedido"));
+
+    if (pedidoUrl !== pedidoCriado.id) {
+      return;
+    }
+
+    setEtapaCheckout("pedido_enviado");
+    setCheckoutAberto(true);
+
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [pedidoCriado?.id]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      return;
+    }
+
+    async function tratarMensagemServiceWorker(evento: MessageEvent) {
+      if (evento.data?.tipo !== "abrir_acompanhamento_pedido") {
+        return;
+      }
+
+      const pedidoId = Number(evento.data?.pedido_id);
+
+      if (!Number.isFinite(pedidoId) || pedidoId <= 0) {
+        return;
+      }
+
+      window.history.replaceState({}, "", `/?acompanharPedido=${pedidoId}`);
+
+      if (!clienteLogado || !clienteId) {
+        abrirLoginCabecalho();
+        return;
+      }
+
+      let pedidoAtual = pedidoCriado;
+
+      if (!pedidoAtual || pedidoAtual.id !== pedidoId) {
+        pedidoAtual = await recuperarPedidoSalvoDoCliente(clienteId);
+      }
+
+      if (!pedidoAtual || pedidoAtual.id !== pedidoId) {
+        return;
+      }
+
+      setEtapaCheckout("pedido_enviado");
+      setCheckoutAberto(true);
+
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    navigator.serviceWorker.addEventListener(
+      "message",
+      tratarMensagemServiceWorker,
+    );
+
+    return () => {
+      navigator.serviceWorker.removeEventListener(
+        "message",
+        tratarMensagemServiceWorker,
+      );
+    };
+  }, [clienteLogado, clienteId, pedidoCriado?.id]);
+
+  useEffect(() => {
     if (!pedidoCriado) {
       return;
     }
@@ -177,7 +434,7 @@ export default function Home() {
     let ativo = true;
 
     function conectar() {
-      websocket = new WebSocket("ws://127.0.0.1:8000/ws/pedidos");
+      websocket = new WebSocket(`${WS_URL}/ws/pedidos`);
 
       websocket.onmessage = (evento) => {
         const mensagem = JSON.parse(evento.data);
@@ -257,6 +514,166 @@ export default function Home() {
     };
   }, [pedidoCriado?.id, pedidoCriado?.tipo_entrega]);
 
+  useEffect(() => {
+    if (
+      !carrinhoColaborativo ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo
+    ) {
+      return;
+    }
+
+    const carrinhoAtual = carrinhoColaborativo;
+
+    let websocket: WebSocket | null = null;
+    let tentativaReconexao: ReturnType<typeof setTimeout> | undefined;
+    let ativo = true;
+
+    async function atualizarCarrinho() {
+      try {
+        const resposta = await fetch(
+          `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/estado?participante_token=${encodeURIComponent(participanteTokenColaborativo)}`,
+        );
+
+        if (!resposta.ok) {
+          if (resposta.status === 403) {
+            setAvisoColaborativo({
+              titulo: "Você não faz mais parte desta sessão",
+              descricao:
+                "Seu acesso ao pedido colaborativo foi encerrado. Se você foi removido pelo criador, seus itens também foram retirados do pedido.",
+            });
+            limparCarrinhoColaborativoLocal();
+          } else if (resposta.status === 404) {
+            setAvisoColaborativo({
+              titulo: "Sessão indisponível",
+              descricao:
+                "Este pedido colaborativo foi encerrado ou não está mais disponível.",
+            });
+            limparCarrinhoColaborativoLocal();
+          }
+
+          return;
+        }
+
+        const dados: CarrinhoColaborativo = await resposta.json();
+
+        if (
+          sessaoColaborativaBloqueadaRef.current === sessaoTokenColaborativa
+        ) {
+          return;
+        }
+
+        if (dados.status === "Finalizado") {
+          if (!carrinhoAtual.eh_criador) {
+            setAvisoColaborativo({
+              titulo: "Pedido colaborativo enviado!",
+              descricao:
+                "O criador finalizou o checkout e enviou o pedido ao estabelecimento. A sessão colaborativa foi encerrada.",
+            });
+          }
+          limparCarrinhoColaborativoLocal();
+          return;
+        }
+
+        if (dados.status === "Encerrado") {
+          if (!carrinhoAtual.eh_criador) {
+            setAvisoColaborativo({
+              titulo: "Sessão encerrada",
+              descricao:
+                "O criador encerrou este pedido colaborativo. A sessão não está mais disponível.",
+            });
+          }
+          limparCarrinhoColaborativoLocal();
+          return;
+        }
+
+        setCarrinhoColaborativo(dados);
+      } catch (erro) {
+        console.error("Não foi possível atualizar o lobby colaborativo.", erro);
+      }
+    }
+
+    function conectar() {
+      websocket = new WebSocket(`${WS_URL}/ws/pedidos`);
+
+      websocket.onmessage = (evento) => {
+        const mensagem = JSON.parse(evento.data);
+
+        if (
+          mensagem.tipo !== "carrinho_colaborativo_atualizado" ||
+          mensagem.carrinho_id !== carrinhoAtual.id
+        ) {
+          return;
+        }
+
+        if (
+          mensagem.acao === "participante_removido" &&
+          mensagem.participante_id === carrinhoAtual.participante_atual.id
+        ) {
+          setAvisoColaborativo({
+            titulo: "Você foi removido da sessão",
+            descricao:
+              "O criador removeu você deste pedido colaborativo. Seus itens também foram retirados do pedido.",
+          });
+          limparCarrinhoColaborativoLocal();
+          return;
+        }
+
+        if (
+          mensagem.acao === "finalizado" ||
+          mensagem.status === "Finalizado"
+        ) {
+          if (!carrinhoAtual.eh_criador) {
+            setAvisoColaborativo({
+              titulo: "Pedido colaborativo enviado!",
+              descricao:
+                "O criador finalizou o checkout e enviou o pedido ao estabelecimento. A sessão colaborativa foi encerrada.",
+            });
+          }
+          limparCarrinhoColaborativoLocal();
+          return;
+        }
+
+        if (mensagem.acao === "encerrado" || mensagem.status === "Encerrado") {
+          if (!carrinhoAtual.eh_criador) {
+            setAvisoColaborativo({
+              titulo: "Sessão encerrada",
+              descricao:
+                "O criador encerrou este pedido colaborativo. A sessão não está mais disponível.",
+            });
+          }
+          limparCarrinhoColaborativoLocal();
+          return;
+        }
+
+        void atualizarCarrinho();
+      };
+
+      websocket.onclose = () => {
+        if (!ativo) {
+          return;
+        }
+
+        tentativaReconexao = setTimeout(conectar, 2000);
+      };
+    }
+
+    conectar();
+
+    return () => {
+      ativo = false;
+      websocket?.close();
+
+      if (tentativaReconexao) {
+        clearTimeout(tentativaReconexao);
+      }
+    };
+  }, [
+    carrinhoColaborativo?.id,
+    sessaoTokenColaborativa,
+    participanteTokenColaborativo,
+  ]);
+
   function adicionarAoCarrinho(produto: Produto) {
     setCarrinho((carrinhoAtual) => [
       ...carrinhoAtual,
@@ -280,12 +697,77 @@ export default function Home() {
     setObservacaoProduto("");
   }
 
-  function adicionarProdutoSelecionado() {
+  async function adicionarProdutoSelecionado() {
     if (!produtoSelecionado) {
       return;
     }
 
     const observacao = observacaoProduto.trim();
+
+    if (carrinhoColaborativo) {
+      if (!sessaoTokenColaborativa || !participanteTokenColaborativo) {
+        setAvisoColaborativo({
+          titulo: "Sessão não identificada",
+          descricao: "Sua sessão colaborativa não pôde ser identificada.",
+        });
+        return;
+      }
+
+      if (
+        carrinhoColaborativo.status !== "Aberto" ||
+        carrinhoColaborativo.participante_atual.status !== "Escolhendo"
+      ) {
+        setAvisoColaborativo({
+          titulo: "Participação bloqueada",
+          descricao: "Sua participação já está bloqueada para alterações.",
+        });
+        return;
+      }
+
+      setAdicionandoProdutoColaborativo(true);
+
+      try {
+        const resposta = await fetch(
+          `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/itens`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              participante_token: participanteTokenColaborativo,
+              produto_id: produtoSelecionado.id,
+              quantidade: quantidadeSelecionada,
+              observacao: observacao || null,
+            }),
+          },
+        );
+
+        const dados = await resposta.json().catch(() => null);
+
+        if (!resposta.ok) {
+          setAvisoColaborativo({
+            titulo: "Não foi possível adicionar o item",
+            descricao: dados?.detail || "Não foi possível adicionar este item.",
+          });
+          return;
+        }
+
+        setCarrinhoColaborativo(dados);
+        fecharProduto();
+      } catch (erro) {
+        console.error(erro);
+        setAvisoColaborativo({
+          titulo: "Não foi possível adicionar o item",
+          descricao:
+            "Não foi possível adicionar o item ao pedido colaborativo.",
+        });
+      } finally {
+        setAdicionandoProdutoColaborativo(false);
+      }
+
+      return;
+    }
 
     setCarrinho((carrinhoAtual) => {
       const itemExistente = carrinhoAtual.find(
@@ -338,10 +820,1237 @@ export default function Home() {
     setClienteLogado(true);
   }
 
-  function sairCliente() {
+  async function recuperarPedidoSalvoDoCliente(idCliente: number) {
+    const pedidoSalvo = localStorage.getItem("izidelivery_pedido_atual");
+    const clientePedidoSalvo = Number(
+      localStorage.getItem("izidelivery_pedido_cliente_id"),
+    );
+
+    if (
+      !pedidoSalvo ||
+      !Number.isFinite(clientePedidoSalvo) ||
+      clientePedidoSalvo !== idCliente
+    ) {
+      setPedidoCriado(null);
+      return null;
+    }
+
+    try {
+      const pedidoLocal: PedidoCriado = JSON.parse(pedidoSalvo);
+
+      const resposta = await fetch(
+        `${API_URL}/api/clientes/${idCliente}/pedidos/${pedidoLocal.id}/acompanhamento`,
+      );
+
+      if (!resposta.ok) {
+        if (resposta.status === 404) {
+          localStorage.removeItem("izidelivery_pedido_atual");
+          localStorage.removeItem("izidelivery_pedido_cliente_id");
+        }
+
+        setPedidoCriado(null);
+        return null;
+      }
+
+      const pedidoAtualizado: PedidoCriado = await resposta.json();
+
+      setPedidoCriado(pedidoAtualizado);
+
+      localStorage.setItem(
+        "izidelivery_pedido_atual",
+        JSON.stringify(pedidoAtualizado),
+      );
+
+      return pedidoAtualizado;
+    } catch (erro) {
+      console.error("Não foi possível recuperar o pedido salvo.", erro);
+      setPedidoCriado(null);
+      return null;
+    }
+  }
+
+  function chaveSessaoColaborativaLocal(sessaoToken: string) {
+    return `izidelivery_colab_${sessaoToken}`;
+  }
+
+  function salvarReferenciaCarrinhoColaborativo(
+    sessaoToken: string,
+    participanteToken: string,
+    clienteVinculadoId?: number | null,
+  ) {
+    if (sessaoColaborativaBloqueadaRef.current === sessaoToken) {
+      sessaoColaborativaBloqueadaRef.current = "";
+    }
+
+    let clienteIdSalvo: number | null = null;
+
+    if (clienteVinculadoId === undefined) {
+      try {
+        const referenciaAtual = localStorage.getItem(
+          "izidelivery_carrinho_colaborativo",
+        );
+
+        if (referenciaAtual) {
+          const dadosAtuais = JSON.parse(referenciaAtual);
+
+          if (dadosAtuais?.sessao_token === sessaoToken) {
+            const clienteAnterior = Number(dadosAtuais?.cliente_id);
+            clienteIdSalvo = Number.isFinite(clienteAnterior)
+              ? clienteAnterior
+              : null;
+          }
+        }
+      } catch {
+        clienteIdSalvo = null;
+      }
+    } else {
+      clienteIdSalvo = clienteVinculadoId;
+    }
+
+    localStorage.setItem(
+      "izidelivery_carrinho_colaborativo",
+      JSON.stringify({
+        sessao_token: sessaoToken,
+        participante_token: participanteToken,
+        cliente_id: clienteIdSalvo,
+      }),
+    );
+
+    localStorage.setItem(
+      chaveSessaoColaborativaLocal(sessaoToken),
+      participanteToken,
+    );
+  }
+
+  function limparCarrinhoColaborativoLocal(removerUrl = true) {
+    const tokenAtual = sessaoTokenColaborativa;
+
+    if (tokenAtual) {
+      sessaoColaborativaBloqueadaRef.current = tokenAtual;
+    }
+
+    localStorage.removeItem("izidelivery_carrinho_colaborativo");
+
+    if (tokenAtual) {
+      localStorage.removeItem(chaveSessaoColaborativaLocal(tokenAtual));
+    }
+
+    setCarrinhoColaborativo(null);
+    setSessaoTokenColaborativa("");
+    setParticipanteTokenColaborativo("");
+    setErroColaborativo("");
+    setModalColaborativoAberto(false);
+    setConviteColaborativo(null);
+    setApelidoColaborativo("");
+    setConfirmacaoConclusaoAberta(false);
+    setParticipanteParaRemover(null);
+    setErroRemocaoParticipante("");
+    setConfirmacaoSaidaColaborativa(null);
+    setErroSaidaColaborativa("");
+
+    if (removerUrl && typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("colab");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+    }
+  }
+
+  function ocultarCarrinhoColaborativoDoCriadorAoSair() {
+    if (sessaoTokenColaborativa) {
+      localStorage.removeItem(
+        chaveSessaoColaborativaLocal(sessaoTokenColaborativa),
+      );
+    }
+
+    setCarrinhoColaborativo(null);
+    setSessaoTokenColaborativa("");
+    setParticipanteTokenColaborativo("");
+    setModalColaborativoAberto(false);
+    setConviteColaborativo(null);
+    setApelidoColaborativo("");
+    setConfirmacaoConclusaoAberta(false);
+    setParticipanteParaRemover(null);
+    setErroRemocaoParticipante("");
+
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("colab");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+    }
+  }
+
+  async function recuperarCarrinhoColaborativoDoCriador(idCliente: number) {
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/clientes/${idCliente}/carrinho-colaborativo-ativo`,
+      );
+
+      if (resposta.status === 404) {
+        return null;
+      }
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok || !dados) {
+        console.error(
+          "Não foi possível recuperar o carrinho colaborativo ativo.",
+          dados,
+        );
+        return null;
+      }
+
+      const sessaoToken = dados.sessao_token as string;
+      const participanteToken = dados.participante_token as string;
+      const estado: CarrinhoColaborativo = dados;
+
+      setSessaoTokenColaborativa(sessaoToken);
+      setParticipanteTokenColaborativo(participanteToken);
+      setCarrinhoColaborativo(estado);
+      setConviteColaborativo(null);
+      setErroConviteColaborativo("");
+      salvarReferenciaCarrinhoColaborativo(
+        sessaoToken,
+        participanteToken,
+        idCliente,
+      );
+
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("colab");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+      }
+
+      return estado;
+    } catch (erro) {
+      console.error(
+        "Não foi possível recuperar o carrinho colaborativo ativo.",
+        erro,
+      );
+      return null;
+    }
+  }
+
+  async function carregarEstadoCarrinhoColaborativo(
+    sessaoToken: string,
+    participanteToken: string,
+  ) {
+    const resposta = await fetch(
+      `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoToken}/estado?participante_token=${encodeURIComponent(participanteToken)}`,
+    );
+
+    if (!resposta.ok) {
+      return null;
+    }
+
+    const estado: CarrinhoColaborativo = await resposta.json();
+
+    setSessaoTokenColaborativa(sessaoToken);
+    setParticipanteTokenColaborativo(participanteToken);
+    setCarrinhoColaborativo(estado);
+    salvarReferenciaCarrinhoColaborativo(sessaoToken, participanteToken);
+
+    return estado;
+  }
+
+  async function inicializarAcessoColaborativo() {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const parametros = new URLSearchParams(window.location.search);
+    const tokenUrl = parametros.get("colab")?.trim() || "";
+
+    if (tokenUrl) {
+      const tokenParticipanteSalvo = localStorage.getItem(
+        chaveSessaoColaborativaLocal(tokenUrl),
+      );
+
+      if (tokenParticipanteSalvo) {
+        try {
+          const estado = await carregarEstadoCarrinhoColaborativo(
+            tokenUrl,
+            tokenParticipanteSalvo,
+          );
+
+          if (estado) {
+            return;
+          }
+        } catch (erro) {
+          console.error("Não foi possível recuperar a participação.", erro);
+        }
+
+        localStorage.removeItem(chaveSessaoColaborativaLocal(tokenUrl));
+      }
+
+      setCarregandoConviteColaborativo(true);
+      setErroConviteColaborativo("");
+
+      try {
+        const resposta = await fetch(
+          `${API_URL}/api/carrinhos-colaborativos/sessoes/${tokenUrl}`,
+        );
+        const dados = await resposta.json().catch(() => null);
+
+        if (!resposta.ok) {
+          setErroConviteColaborativo(
+            dados?.detail || "Este link colaborativo não está disponível.",
+          );
+          return;
+        }
+
+        setSessaoTokenColaborativa(tokenUrl);
+        setConviteColaborativo(dados);
+      } catch (erro) {
+        console.error(erro);
+        setErroConviteColaborativo(
+          "Não foi possível carregar o convite colaborativo.",
+        );
+      } finally {
+        setCarregandoConviteColaborativo(false);
+      }
+
+      return;
+    }
+
+    const referencia = localStorage.getItem(
+      "izidelivery_carrinho_colaborativo",
+    );
+
+    if (!referencia) {
+      return;
+    }
+
+    try {
+      const dadosReferencia: {
+        sessao_token: string;
+        participante_token: string;
+        cliente_id?: number | null;
+      } = JSON.parse(referencia);
+
+      if (
+        !dadosReferencia.sessao_token ||
+        !dadosReferencia.participante_token
+      ) {
+        return;
+      }
+
+      if (dadosReferencia.cliente_id) {
+        const sessaoCliente = localStorage.getItem("izidelivery_cliente");
+
+        if (!sessaoCliente) {
+          return;
+        }
+
+        try {
+          const clienteLocal: ClienteSessao = JSON.parse(sessaoCliente);
+
+          if (clienteLocal.id !== dadosReferencia.cliente_id) {
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+
+      const estado = await carregarEstadoCarrinhoColaborativo(
+        dadosReferencia.sessao_token,
+        dadosReferencia.participante_token,
+      );
+
+      if (!estado) {
+        localStorage.removeItem("izidelivery_carrinho_colaborativo");
+      }
+    } catch (erro) {
+      console.error(
+        "Não foi possível recuperar a sessão colaborativa salva.",
+        erro,
+      );
+    }
+  }
+
+  function abrirModalCarrinhoColaborativo() {
+    if (!clienteLogado || !clienteId) {
+      abrirLoginCabecalho();
+      return;
+    }
+
+    setErroColaborativo("");
+    setModalColaborativoAberto(true);
+  }
+
+  function fecharModalCarrinhoColaborativo() {
+    if (carregandoColaborativo) {
+      return;
+    }
+
+    setModalColaborativoAberto(false);
+    setErroColaborativo("");
+  }
+
+  async function criarCarrinhoColaborativo() {
+    if (!clienteLogado || !clienteId) {
+      abrirLoginCabecalho();
+      return;
+    }
+
+    setCarregandoColaborativo(true);
+    setErroColaborativo("");
+
+    try {
+      const resposta = await fetch(`${API_URL}/api/carrinhos-colaborativos`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          cliente_id: clienteId,
+          itens: carrinho.map((item) => ({
+            produto_id: item.produto.id,
+            quantidade: item.quantidade,
+            observacao: item.observacao || null,
+          })),
+        }),
+      });
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setErroColaborativo(
+          dados?.detail || "Não foi possível criar o pedido colaborativo.",
+        );
+        return;
+      }
+
+      const sessaoToken = dados.sessao_token as string;
+      const participanteToken = dados.participante_token as string;
+      const estado: CarrinhoColaborativo = dados;
+
+      setSessaoTokenColaborativa(sessaoToken);
+      setParticipanteTokenColaborativo(participanteToken);
+      setCarrinhoColaborativo(estado);
+      salvarReferenciaCarrinhoColaborativo(
+        sessaoToken,
+        participanteToken,
+        clienteId,
+      );
+      setCarrinho([]);
+      setModalColaborativoAberto(false);
+    } catch (erro) {
+      console.error(erro);
+      setErroColaborativo("Não foi possível criar o pedido colaborativo.");
+    } finally {
+      setCarregandoColaborativo(false);
+    }
+  }
+
+  async function entrarPorLinkColaborativo() {
+    if (
+      !sessaoTokenColaborativa ||
+      apelidoColaborativo.trim().length < 2 ||
+      !conviteColaborativo?.disponivel_para_entrada
+    ) {
+      return;
+    }
+
+    setCarregandoConviteColaborativo(true);
+    setErroConviteColaborativo("");
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/entrar`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            apelido: apelidoColaborativo.trim(),
+          }),
+        },
+      );
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setErroConviteColaborativo(
+          dados?.detail || "Não foi possível entrar nesta sessão.",
+        );
+        return;
+      }
+
+      const participanteToken = dados.participante_token as string;
+      setParticipanteTokenColaborativo(participanteToken);
+      setCarrinhoColaborativo(dados);
+      setConviteColaborativo(null);
+      salvarReferenciaCarrinhoColaborativo(
+        sessaoTokenColaborativa,
+        participanteToken,
+        null,
+      );
+    } catch (erro) {
+      console.error(erro);
+      setErroConviteColaborativo("Não foi possível entrar nesta sessão.");
+    } finally {
+      setCarregandoConviteColaborativo(false);
+    }
+  }
+
+  function linkCompartilhamentoColaborativo() {
+    if (!sessaoTokenColaborativa || typeof window === "undefined") {
+      return "";
+    }
+
+    return `${window.location.origin}/?colab=${sessaoTokenColaborativa}`;
+  }
+
+  async function copiarLinkCarrinho() {
+    const link = linkCompartilhamentoColaborativo();
+
+    if (!link) {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(link);
+      setLinkCopiado(true);
+      setTimeout(() => setLinkCopiado(false), 1800);
+    } catch {
+      setLinkCopiado(false);
+    }
+  }
+
+  async function compartilharLinkCarrinho() {
+    const link = linkCompartilhamentoColaborativo();
+
+    if (!link) {
+      return;
+    }
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "Pedido colaborativo iziDelivery",
+          text: "Entre no nosso pedido colaborativo:",
+          url: link,
+        });
+        return;
+      } catch {
+        // O usuário pode simplesmente fechar o compartilhamento.
+      }
+    }
+
+    await copiarLinkCarrinho();
+  }
+
+  async function alterarQuantidadeItemColaborativo(
+    item: ItemCarrinhoColaborativo,
+    quantidade: number,
+  ) {
+    if (
+      !carrinhoColaborativo ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo ||
+      quantidade < 1 ||
+      carrinhoColaborativo.status !== "Aberto" ||
+      carrinhoColaborativo.participante_atual.status !== "Escolhendo" ||
+      item.participante_id !== carrinhoColaborativo.participante_atual.id
+    ) {
+      return;
+    }
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/itens/${item.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            participante_token: participanteTokenColaborativo,
+            quantidade,
+          }),
+        },
+      );
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setAvisoColaborativo({
+          titulo: "Não foi possível alterar o item",
+          descricao: dados?.detail || "Não foi possível alterar este item.",
+        });
+        return;
+      }
+
+      setCarrinhoColaborativo(dados);
+    } catch (erro) {
+      console.error(erro);
+      setAvisoColaborativo({
+        titulo: "Não foi possível alterar o item",
+        descricao: "Não foi possível alterar este item.",
+      });
+    }
+  }
+
+  async function removerItemCarrinhoColaborativo(
+    item: ItemCarrinhoColaborativo,
+  ) {
+    if (
+      !carrinhoColaborativo ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo ||
+      item.participante_id !== carrinhoColaborativo.participante_atual.id
+    ) {
+      return;
+    }
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/itens/${item.id}?participante_token=${encodeURIComponent(participanteTokenColaborativo)}`,
+        { method: "DELETE" },
+      );
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setAvisoColaborativo({
+          titulo: "Não foi possível remover o item",
+          descricao: dados?.detail || "Não foi possível remover este item.",
+        });
+        return;
+      }
+
+      setCarrinhoColaborativo(dados);
+    } catch (erro) {
+      console.error(erro);
+      setAvisoColaborativo({
+        titulo: "Não foi possível remover o item",
+        descricao: "Não foi possível remover este item.",
+      });
+    }
+  }
+
+  async function concluirParticipacaoColaborativa() {
+    if (
+      !carrinhoColaborativo ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo ||
+      finalizandoParticipacao
+    ) {
+      return;
+    }
+
+    const possuiItens = carrinhoColaborativo.itens.some(
+      (item) =>
+        item.participante_id === carrinhoColaborativo.participante_atual.id,
+    );
+
+    if (!possuiItens) {
+      setConfirmacaoConclusaoAberta(false);
+      setAvisoColaborativo({
+        titulo: "Seu pedido está vazio",
+        descricao:
+          "Adicione pelo menos um produto antes de concluir sua participação no pedido colaborativo.",
+      });
+      return;
+    }
+
+    setFinalizandoParticipacao(true);
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/concluir`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            participante_token: participanteTokenColaborativo,
+          }),
+        },
+      );
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setConfirmacaoConclusaoAberta(false);
+        setAvisoColaborativo({
+          titulo: "Não foi possível concluir",
+          descricao:
+            dados?.detail || "Não foi possível concluir sua participação.",
+        });
+        return;
+      }
+
+      setCarrinhoColaborativo(dados);
+      setConfirmacaoConclusaoAberta(false);
+    } catch (erro) {
+      console.error(erro);
+      setConfirmacaoConclusaoAberta(false);
+      setAvisoColaborativo({
+        titulo: "Não foi possível concluir",
+        descricao: "Não foi possível concluir sua participação.",
+      });
+    } finally {
+      setFinalizandoParticipacao(false);
+    }
+  }
+
+  function solicitarRemocaoParticipanteColaborativo(participanteId: number) {
+    if (!carrinhoColaborativo?.eh_criador) {
+      return;
+    }
+
+    const participante = carrinhoColaborativo.participantes.find(
+      (item) => item.id === participanteId,
+    );
+
+    if (!participante || participante.eh_criador) {
+      return;
+    }
+
+    setErroRemocaoParticipante("");
+    setParticipanteParaRemover(participante);
+  }
+
+  function fecharRemocaoParticipanteColaborativo() {
+    if (removendoParticipante) {
+      return;
+    }
+
+    setParticipanteParaRemover(null);
+    setErroRemocaoParticipante("");
+  }
+
+  async function confirmarRemocaoParticipanteColaborativo() {
+    if (
+      !participanteParaRemover ||
+      !carrinhoColaborativo?.eh_criador ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo
+    ) {
+      return;
+    }
+
+    setRemovendoParticipante(true);
+    setErroRemocaoParticipante("");
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/participantes/${participanteParaRemover.id}?participante_token=${encodeURIComponent(participanteTokenColaborativo)}`,
+        { method: "DELETE" },
+      );
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setErroRemocaoParticipante(
+          dados?.detail || "Não foi possível remover o participante.",
+        );
+        return;
+      }
+
+      setCarrinhoColaborativo(dados);
+      setParticipanteParaRemover(null);
+    } catch (erro) {
+      console.error(erro);
+      setErroRemocaoParticipante("Não foi possível remover o participante.");
+    } finally {
+      setRemovendoParticipante(false);
+    }
+  }
+
+  function abrirConfirmacaoSaidaCarrinhoColaborativo() {
+    if (!carrinhoColaborativo) {
+      return;
+    }
+
+    setErroSaidaColaborativa("");
+    setConfirmacaoSaidaColaborativa(
+      carrinhoColaborativo.eh_criador ? "encerrar" : "sair",
+    );
+  }
+
+  function fecharConfirmacaoSaidaCarrinhoColaborativo() {
+    if (carregandoColaborativo) {
+      return;
+    }
+
+    setConfirmacaoSaidaColaborativa(null);
+    setErroSaidaColaborativa("");
+  }
+
+  async function sairOuEncerrarCarrinhoColaborativo() {
+    if (
+      !carrinhoColaborativo ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo ||
+      !confirmacaoSaidaColaborativa
+    ) {
+      return;
+    }
+
+    const ehCriador = confirmacaoSaidaColaborativa === "encerrar";
+
+    const itensCriadorParaCarrinho: ItemCarrinho[] = ehCriador
+      ? carrinhoColaborativo.itens
+          .filter(
+            (item) =>
+              item.participante_id ===
+              carrinhoColaborativo.participante_atual.id,
+          )
+          .map((item) => ({
+            produto: {
+              id: item.produto_id,
+              nome: item.produto_nome,
+              descricao: item.produto_descricao ?? "",
+              preco: item.preco_unitario,
+              imagem_url: item.imagem_url,
+            },
+            quantidade: item.quantidade,
+            observacao: item.observacao ?? "",
+          }))
+      : [];
+
+    setCarregandoColaborativo(true);
+    setErroSaidaColaborativa("");
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/${ehCriador ? "encerrar" : "sair"}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            participante_token: participanteTokenColaborativo,
+          }),
+        },
+      );
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setErroSaidaColaborativa(
+          dados?.detail || "Não foi possível concluir esta ação.",
+        );
+        return;
+      }
+
+      setConfirmacaoSaidaColaborativa(null);
+
+      if (ehCriador && itensCriadorParaCarrinho.length > 0) {
+        setCarrinho(itensCriadorParaCarrinho);
+      }
+
+      limparCarrinhoColaborativoLocal();
+    } catch (erro) {
+      console.error(erro);
+      setErroSaidaColaborativa("Não foi possível concluir esta ação.");
+    } finally {
+      setCarregandoColaborativo(false);
+    }
+  }
+
+  async function iniciarFinalizacaoCarrinhoColaborativo() {
+    if (
+      !carrinhoColaborativo?.eh_criador ||
+      !carrinhoColaborativo.todos_concluidos ||
+      !sessaoTokenColaborativa ||
+      !participanteTokenColaborativo
+    ) {
+      return;
+    }
+
+    if (carrinhoColaborativo.total_participantes < 2) {
+      setAvisoColaborativo({
+        titulo: "Convide pelo menos mais uma pessoa",
+        descricao:
+          "O carrinho colaborativo precisa de pelo menos 2 participantes para prosseguir. Compartilhe o link com alguém ou encerre a sessão para continuar com um pedido individual.",
+      });
+      return;
+    }
+
+    if (!clienteLogado || !clienteId) {
+      abrirLoginCabecalho();
+      return;
+    }
+
+    setCarregandoColaborativo(true);
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenColaborativa}/iniciar-finalizacao`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            participante_token: participanteTokenColaborativo,
+          }),
+        },
+      );
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setAvisoColaborativo({
+          titulo: "Não foi possível avançar",
+          descricao: dados?.detail || "Não foi possível iniciar o checkout.",
+        });
+        return;
+      }
+
+      setCarrinhoColaborativo(dados);
+      setCheckoutAberto(true);
+      setClienteEncontrado(false);
+      setClienteNaoEncontrado(false);
+      setTipoEntrega(null);
+      setFormaPagamento(null);
+      setMostrarNovoEndereco(false);
+      await carregarEnderecos(clienteId);
+      setEtapaCheckout("entrega");
+    } catch (erro) {
+      console.error(erro);
+      setAvisoColaborativo({
+        titulo: "Não foi possível avançar",
+        descricao: "Não foi possível iniciar o checkout.",
+      });
+    } finally {
+      setCarregandoColaborativo(false);
+    }
+  }
+
+  async function concluirLoginCliente(
+    id: number,
+    nome: string,
+    telefoneCliente: string,
+    origem: "cabecalho" | "checkout",
+  ) {
+    salvarSessaoCliente(id, nome, telefoneCliente);
+
+    await recuperarPedidoSalvoDoCliente(id);
+
+    if (origem === "cabecalho") {
+      await recuperarCarrinhoColaborativoDoCriador(id);
+      setLoginCabecalhoAberto(false);
+      setTelefoneLogin("");
+      setNomeLogin("");
+      setClienteLoginEncontrado(null);
+      setClienteLoginNaoEncontrado(false);
+      setErroLogin("");
+      return;
+    }
+
+    await carregarEnderecos(id);
+    setEtapaCheckout("entrega");
+  }
+
+  function abrirLoginCabecalho() {
+    setMenuContaAberto(false);
+    setTelefoneLogin("");
+    setNomeLogin("");
+    setClienteLoginEncontrado(null);
+    setClienteLoginNaoEncontrado(false);
+    setErroLogin("");
+    setLoginCabecalhoAberto(true);
+  }
+
+  function fecharLoginCabecalho() {
+    if (carregandoLogin) {
+      return;
+    }
+
+    setLoginCabecalhoAberto(false);
+    setTelefoneLogin("");
+    setNomeLogin("");
+    setClienteLoginEncontrado(null);
+    setClienteLoginNaoEncontrado(false);
+    setErroLogin("");
+  }
+
+  async function buscarClienteCabecalho() {
+    if (!telefoneLogin.trim()) {
+      return;
+    }
+
+    setCarregandoLogin(true);
+    setErroLogin("");
+
+    try {
+      const resposta = await fetch(
+        `${API_URL}/api/clientes/telefone/${telefoneLogin}`,
+      );
+
+      if (resposta.ok) {
+        const cliente = await resposta.json();
+
+        setClienteLoginEncontrado({
+          id: cliente.id,
+          nome: cliente.nome,
+          telefone: telefoneLogin,
+        });
+        setNomeLogin(cliente.nome);
+        setClienteLoginNaoEncontrado(false);
+        return;
+      }
+
+      if (resposta.status === 404) {
+        setClienteLoginEncontrado(null);
+        setClienteLoginNaoEncontrado(true);
+        setNomeLogin("");
+        return;
+      }
+
+      setErroLogin("Não foi possível consultar o cadastro.");
+    } catch (erro) {
+      console.error(erro);
+      setErroLogin("Não foi possível consultar o cadastro.");
+    } finally {
+      setCarregandoLogin(false);
+    }
+  }
+
+  async function entrarClienteCabecalho() {
+    if (!clienteLoginEncontrado) {
+      return;
+    }
+
+    setCarregandoLogin(true);
+    setErroLogin("");
+
+    try {
+      await concluirLoginCliente(
+        clienteLoginEncontrado.id,
+        clienteLoginEncontrado.nome,
+        telefoneLogin,
+        "cabecalho",
+      );
+    } finally {
+      setCarregandoLogin(false);
+    }
+  }
+
+  async function cadastrarClienteCabecalho() {
+    if (!telefoneLogin.trim() || nomeLogin.trim().length < 2) {
+      return;
+    }
+
+    setCarregandoLogin(true);
+    setErroLogin("");
+
+    try {
+      const resposta = await fetch(`${API_URL}/api/clientes`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          telefone: telefoneLogin,
+          nome: nomeLogin.trim(),
+        }),
+      });
+
+      const dados = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        setErroLogin(dados?.detail || "Não foi possível criar o cadastro.");
+        return;
+      }
+
+      await concluirLoginCliente(
+        dados.id,
+        dados.nome,
+        telefoneLogin,
+        "cabecalho",
+      );
+    } catch (erro) {
+      console.error(erro);
+      setErroLogin("Não foi possível criar o cadastro.");
+    } finally {
+      setCarregandoLogin(false);
+    }
+  }
+
+  function converterChaveVapid(chaveBase64: string) {
+    const preenchimento = "=".repeat((4 - (chaveBase64.length % 4)) % 4);
+
+    const base64 = (chaveBase64 + preenchimento)
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+
+    const dadosBrutos = window.atob(base64);
+    const resultado = new Uint8Array(dadosBrutos.length);
+
+    for (let indice = 0; indice < dadosBrutos.length; indice += 1) {
+      resultado[indice] = dadosBrutos.charCodeAt(indice);
+    }
+
+    return resultado;
+  }
+
+  async function sincronizarInscricaoPush(
+    idCliente: number,
+    solicitarPermissao = true,
+  ) {
+    if (!notificacoesSuportadas || typeof Notification === "undefined") {
+      setErroNotificacoes(
+        "Este navegador não oferece suporte às notificações web neste contexto.",
+      );
+      return false;
+    }
+
+    setAtivandoNotificacoes(true);
+    setErroNotificacoes("");
+
+    try {
+      let permissao = Notification.permission;
+
+      if (permissao === "default" && solicitarPermissao) {
+        permissao = await Notification.requestPermission();
+      }
+
+      setPermissaoNotificacoes(permissao);
+
+      if (permissao !== "granted") {
+        if (permissao === "denied") {
+          setErroNotificacoes(
+            "As notificações foram bloqueadas. Libere a permissão nas configurações do navegador.",
+          );
+        }
+
+        return false;
+      }
+
+      const registro = await navigator.serviceWorker.register("/sw.js");
+
+      await navigator.serviceWorker.ready;
+
+      let inscricao = await registro.pushManager.getSubscription();
+
+      if (!inscricao) {
+        const respostaChave = await fetch(
+          `${API_URL}/api/notificacoes/chave-publica`,
+        );
+
+        const dadosChave = await respostaChave.json().catch(() => null);
+
+        if (!respostaChave.ok) {
+          throw new Error(
+            dadosChave?.detail ||
+              "Não foi possível obter a chave de notificações.",
+          );
+        }
+
+        inscricao = await registro.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: converterChaveVapid(dadosChave.public_key),
+        });
+      }
+
+      const dadosInscricao = inscricao.toJSON();
+
+      if (
+        !dadosInscricao.endpoint ||
+        !dadosInscricao.keys?.p256dh ||
+        !dadosInscricao.keys?.auth
+      ) {
+        throw new Error("O navegador não retornou uma inscrição Push válida.");
+      }
+
+      const resposta = await fetch(`${API_URL}/api/notificacoes/inscricoes`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          cliente_id: idCliente,
+          endpoint: dadosInscricao.endpoint,
+          keys: {
+            p256dh: dadosInscricao.keys.p256dh,
+            auth: dadosInscricao.keys.auth,
+          },
+        }),
+      });
+
+      const dadosResposta = await resposta.json().catch(() => null);
+
+      if (!resposta.ok) {
+        throw new Error(
+          dadosResposta?.detail ||
+            "Não foi possível salvar a inscrição de notificações.",
+        );
+      }
+
+      setNotificacoesAtivas(true);
+      return true;
+    } catch (erro) {
+      console.error(erro);
+
+      setErroNotificacoes(
+        erro instanceof Error
+          ? erro.message
+          : "Não foi possível ativar as notificações.",
+      );
+
+      return false;
+    } finally {
+      setAtivandoNotificacoes(false);
+    }
+  }
+
+  async function ativarNotificacoes() {
+    if (!clienteLogado || !clienteId) {
+      setErroNotificacoes(
+        "Entre na sua conta antes de ativar as notificações.",
+      );
+      return;
+    }
+
+    await sincronizarInscricaoPush(clienteId, true);
+  }
+
+  async function removerInscricaoPush(idCliente: number) {
+    if (!notificacoesSuportadas || !("serviceWorker" in navigator)) {
+      return;
+    }
+
+    try {
+      const registro = await navigator.serviceWorker.getRegistration("/sw.js");
+
+      const inscricao = await registro?.pushManager.getSubscription();
+
+      if (!inscricao) {
+        return;
+      }
+
+      await fetch(`${API_URL}/api/notificacoes/inscricoes/remover`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          cliente_id: idCliente,
+          endpoint: inscricao.endpoint,
+        }),
+      });
+
+      await inscricao.unsubscribe();
+    } catch (erro) {
+      console.error("Não foi possível remover a inscrição Push.", erro);
+    } finally {
+      setNotificacoesAtivas(false);
+    }
+  }
+
+  async function sairCliente() {
+    if (clienteId) {
+      await removerInscricaoPush(clienteId);
+    }
+
     localStorage.removeItem("izidelivery_cliente");
 
+    if (carrinhoColaborativo?.eh_criador) {
+      ocultarCarrinhoColaborativoDoCriadorAoSair();
+    }
+
     setMenuContaAberto(false);
+    setLoginCabecalhoAberto(false);
     setEditarPerfilAberto(false);
     setClienteLogado(false);
     setClienteId(null);
@@ -354,6 +2063,10 @@ export default function Home() {
     setTipoEntrega(null);
     setFormaPagamento(null);
     setMostrarNovoEndereco(false);
+    setPedidoCriado(null);
+    setModalColaborativoAberto(false);
+    setNotificacaoPedido(null);
+    setCancelamentoClienteAberto(false);
     setEtapaCheckout("identificacao");
     setCheckoutAberto(false);
   }
@@ -369,18 +2082,15 @@ export default function Home() {
       return;
     }
 
-    const resposta = await fetch(
-      `http://127.0.0.1:8000/api/clientes/${clienteId}`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          nome: nomePerfil.trim(),
-        }),
+    const resposta = await fetch(`${API_URL}/api/clientes/${clienteId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify({
+        nome: nomePerfil.trim(),
+      }),
+    });
 
     if (!resposta.ok) {
       alert("Não foi possível atualizar o perfil.");
@@ -397,6 +2107,24 @@ export default function Home() {
   }
 
   async function abrirCheckout() {
+    if (carrinhoColaborativo) {
+      if (!carrinhoColaborativo.eh_criador) {
+        setAvisoColaborativo({
+          titulo: "Acesso restrito",
+          descricao: "Somente o criador pode acessar o checkout colaborativo.",
+        });
+        return;
+      }
+
+      if (carrinhoColaborativo.status !== "Finalizando") {
+        setAvisoColaborativo({
+          titulo: "Lobby ainda não finalizado",
+          descricao: "Conclua o lobby antes de abrir o checkout.",
+        });
+        return;
+      }
+    }
+
     setCheckoutAberto(true);
     setClienteEncontrado(false);
     setClienteNaoEncontrado(false);
@@ -422,7 +2150,7 @@ export default function Home() {
 
   async function buscarCliente() {
     const resposta = await fetch(
-      `http://127.0.0.1:8000/api/clientes/telefone/${telefone}`,
+      `${API_URL}/api/clientes/telefone/${telefone}`,
     );
 
     if (resposta.ok) {
@@ -445,7 +2173,7 @@ export default function Home() {
   }
 
   async function cadastrarCliente() {
-    const resposta = await fetch("http://127.0.0.1:8000/api/clientes", {
+    const resposta = await fetch(`${API_URL}/api/clientes`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -463,9 +2191,13 @@ export default function Home() {
       setNomeCliente(cliente.nome);
       setClienteEncontrado(true);
       setClienteNaoEncontrado(false);
-      salvarSessaoCliente(cliente.id, cliente.nome, telefone);
-      await carregarEnderecos(cliente.id);
-      setEtapaCheckout("entrega");
+
+      await concluirLoginCliente(
+        cliente.id,
+        cliente.nome,
+        telefone,
+        "checkout",
+      );
     }
   }
 
@@ -485,7 +2217,7 @@ export default function Home() {
 
   async function carregarEnderecos(clienteId: number) {
     const resposta = await fetch(
-      `http://127.0.0.1:8000/api/clientes/${clienteId}/enderecos`,
+      `${API_URL}/api/clientes/${clienteId}/enderecos`,
     );
 
     if (resposta.ok) {
@@ -504,7 +2236,7 @@ export default function Home() {
       return;
     }
 
-    const resposta = await fetch("http://127.0.0.1:8000/api/enderecos", {
+    const resposta = await fetch(`${API_URL}/api/enderecos`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -537,14 +2269,53 @@ export default function Home() {
   }
 
   async function finalizarPedido() {
+    const finalizacaoColaborativa = Boolean(carrinhoColaborativo);
+    const sessaoTokenFinalizacao = sessaoTokenColaborativa;
+
     if (!clienteId || !tipoEntrega || !formaPagamento) {
-      alert("Preencha as informações do pedido.");
+      if (carrinhoColaborativo) {
+        setAvisoColaborativo({
+          titulo: "Confira o checkout",
+          descricao: "Preencha as informações do pedido antes de continuar.",
+        });
+      } else {
+        alert("Preencha as informações do pedido.");
+      }
       return;
     }
 
-    if (tipoEntrega === "Entrega" && !enderecoSelecionado) {
-      alert("Selecione um endereço de entrega.");
-      return;
+    if (carrinhoColaborativo) {
+      if (
+        !carrinhoColaborativo.eh_criador ||
+        carrinhoColaborativo.status !== "Finalizando" ||
+        !sessaoTokenColaborativa ||
+        !participanteTokenColaborativo
+      ) {
+        setAvisoColaborativo({
+          titulo: "Pedido colaborativo indisponível",
+          descricao: "Este pedido colaborativo não pode ser finalizado agora.",
+        });
+        return;
+      }
+
+      if (tipoEntrega === "Entrega" && !enderecoSelecionado) {
+        setAvisoColaborativo({
+          titulo: "Selecione o endereço",
+          descricao:
+            "Selecione um endereço de entrega antes de finalizar o pedido colaborativo.",
+        });
+        return;
+      }
+    } else {
+      if (!tipoEntrega) {
+        alert("Selecione como deseja receber o pedido.");
+        return;
+      }
+
+      if (tipoEntrega === "Entrega" && !enderecoSelecionado) {
+        alert("Selecione um endereço de entrega.");
+        return;
+      }
     }
 
     if (enviandoPedido) {
@@ -560,36 +2331,74 @@ export default function Home() {
     setEnviandoPedido(true);
 
     try {
-      const resposta = await fetch("http://127.0.0.1:8000/api/pedidos", {
+      const url = finalizacaoColaborativa
+        ? `${API_URL}/api/carrinhos-colaborativos/sessoes/${sessaoTokenFinalizacao}/finalizar`
+        : `${API_URL}/api/pedidos`;
+
+      const corpo = finalizacaoColaborativa
+        ? {
+            participante_token: participanteTokenColaborativo,
+            cliente_id: clienteId,
+            tipo_entrega: tipoEntrega,
+            forma_pagamento: formaPagamento,
+            endereco_id: tipoEntrega === "Entrega" ? enderecoSelecionado : null,
+          }
+        : {
+            cliente_id: clienteId,
+            tipo_entrega: tipoEntrega,
+            forma_pagamento: formaPagamento,
+            endereco_id: tipoEntrega === "Entrega" ? enderecoSelecionado : null,
+            itens: itensAgrupados,
+          };
+
+      const resposta = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          cliente_id: clienteId,
-          tipo_entrega: tipoEntrega,
-          forma_pagamento: formaPagamento,
-          endereco_id: tipoEntrega === "Entrega" ? enderecoSelecionado : null,
-          itens: itensAgrupados,
-        }),
+        body: JSON.stringify(corpo),
       });
 
       if (!resposta.ok) {
         const erro = await resposta.json().catch(() => null);
 
-        alert(erro?.detail || "Não foi possível enviar o pedido.");
-
+        if (finalizacaoColaborativa) {
+          setAvisoColaborativo({
+            titulo: "Não foi possível enviar o pedido",
+            descricao:
+              erro?.detail || "Não foi possível enviar o pedido colaborativo.",
+          });
+        } else {
+          alert(erro?.detail || "Não foi possível enviar o pedido.");
+        }
         return;
       }
 
       const pedido: PedidoCriado = await resposta.json();
-
       setPedidoCriado(pedido);
-      setCarrinho([]);
+
+      localStorage.setItem("izidelivery_pedido_atual", JSON.stringify(pedido));
+      localStorage.setItem("izidelivery_pedido_cliente_id", String(clienteId));
+
+      if (finalizacaoColaborativa) {
+        limparCarrinhoColaborativoLocal();
+      } else {
+        setCarrinho([]);
+      }
+
+      setTipoEntrega(pedido.tipo_entrega);
       setEtapaCheckout("pedido_enviado");
     } catch (erro) {
       console.error(erro);
-      alert("Não foi possível enviar o pedido.");
+
+      if (finalizacaoColaborativa) {
+        setAvisoColaborativo({
+          titulo: "Não foi possível enviar o pedido",
+          descricao: "Não foi possível enviar o pedido colaborativo.",
+        });
+      } else {
+        alert("Não foi possível enviar o pedido.");
+      }
     } finally {
       setEnviandoPedido(false);
     }
@@ -600,6 +2409,13 @@ export default function Home() {
   }
 
   function encerrarAcompanhamentoPedido() {
+    localStorage.removeItem("izidelivery_pedido_atual");
+    localStorage.removeItem("izidelivery_pedido_cliente_id");
+
+    if (carrinhoColaborativo || sessaoTokenColaborativa) {
+      limparCarrinhoColaborativoLocal();
+    }
+
     setCheckoutAberto(false);
     setEtapaCheckout("identificacao");
     setPedidoCriado(null);
@@ -788,7 +2604,7 @@ export default function Home() {
   }
 
   async function cancelarPedidoCliente() {
-    if (!pedidoCriado || !clienteId) {
+    if (!clienteLogado || !pedidoCriado || !clienteId) {
       return;
     }
 
@@ -807,7 +2623,7 @@ export default function Home() {
 
     try {
       const resposta = await fetch(
-        `http://127.0.0.1:8000/api/pedidos/${pedidoAtual.id}/cancelamento-cliente`,
+        `${API_URL}/api/pedidos/${pedidoAtual.id}/cancelamento-cliente`,
         {
           method: "PATCH",
 
@@ -869,10 +2685,19 @@ export default function Home() {
     }
   }
 
-  const totalCarrinho = carrinho.reduce(
-    (total, item) => total + item.produto.preco * item.quantidade,
-    0,
-  );
+  const totalCarrinho = carrinhoColaborativo
+    ? carrinhoColaborativo.total
+    : carrinho.reduce(
+        (total, item) => total + item.produto.preco * item.quantidade,
+        0,
+      );
+
+  const meusItensColaborativos = carrinhoColaborativo
+    ? carrinhoColaborativo.itens.filter(
+        (item) =>
+          item.participante_id === carrinhoColaborativo.participante_atual.id,
+      )
+    : [];
 
   const enderecoConfirmacao =
     enderecos.find((endereco) => endereco.id === enderecoSelecionado) ?? null;
@@ -902,22 +2727,22 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-gray-100">
-      <header className="bg-red-600 px-6 py-5 text-white">
+      <header className="bg-red-600 px-4 py-4 text-white sm:px-6 sm:py-5">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-6">
           <div>
-            <h1 className="text-3xl font-bold">iziDelivery</h1>
+            <h1 className="text-2xl font-bold sm:text-3xl">iziDelivery</h1>
 
             <p className="mt-1 text-red-100">
               Faça seu pedido de forma simples e rápida
             </p>
           </div>
 
-          {clienteLogado && (
+          {clienteLogado ? (
             <div className="relative z-50">
               <button
                 type="button"
                 onClick={() => setMenuContaAberto((aberto) => !aberto)}
-                className="flex cursor-pointer items-center gap-3 rounded-xl border border-transparent px-4 py-3 transition hover:border-white/70 hover:bg-red-700/60"
+                className="flex cursor-pointer items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 transition hover:border-white/70 hover:bg-red-700/60 sm:px-4 sm:py-3"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-lg font-bold text-red-600 shadow-sm">
                   {nomeCliente.charAt(0).toUpperCase()}
@@ -932,7 +2757,7 @@ export default function Home() {
                 </div>
 
                 <span
-                  className={`text-sm transition ${
+                  className={`hidden text-sm transition sm:inline ${
                     menuContaAberto ? "rotate-180" : ""
                   }`}
                 >
@@ -977,11 +2802,35 @@ export default function Home() {
                 </>
               )}
             </div>
+          ) : (
+            <button
+              type="button"
+              onClick={abrirLoginCabecalho}
+              className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/30 px-3 py-2.5 font-semibold text-white transition hover:border-white hover:bg-red-700/60 sm:gap-3 sm:px-4 sm:py-3"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                className="h-6 w-6 shrink-0"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.5 20.1a7.5 7.5 0 0 1 15 0"
+                />
+              </svg>
+
+              <span className="hidden sm:inline">Entrar/Cadastrar</span>
+              <span className="sm:hidden">Entrar</span>
+            </button>
           )}
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-6xl gap-8 px-6 py-10 lg:grid-cols-3">
+      <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:gap-8 sm:px-6 sm:py-10 lg:grid-cols-3">
         <section className="lg:col-span-2">
           <h2 className="mb-6 text-2xl font-bold text-gray-900">Cardápio</h2>
 
@@ -991,9 +2840,9 @@ export default function Home() {
                 key={produto.id}
                 type="button"
                 onClick={() => abrirProduto(produto)}
-                className="flex min-h-[170px] w-full cursor-pointer overflow-hidden rounded-xl border border-gray-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md"
+                className="flex min-h-[170px] w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md sm:flex-row sm:p-5"
               >
-                <div className="flex min-w-0 flex-1 flex-col pr-5">
+                <div className="flex min-w-0 flex-1 flex-col pb-4 sm:pb-0 sm:pr-5">
                   <h3 className="text-lg font-bold text-gray-900">
                     {produto.nome}
                   </h3>
@@ -1011,10 +2860,10 @@ export default function Home() {
                   </div>
                 </div>
 
-                <div className="h-32 w-32 shrink-0 overflow-hidden rounded-xl bg-gray-100">
+                <div className="h-44 w-full shrink-0 overflow-hidden rounded-xl bg-gray-100 sm:h-32 sm:w-32">
                   {produto.imagem_url ? (
                     <img
-                      src={`http://127.0.0.1:8000${produto.imagem_url}`}
+                      src={`${API_URL}${produto.imagem_url}`}
                       alt={produto.nome}
                       className="h-full w-full object-cover"
                     />
@@ -1030,101 +2879,524 @@ export default function Home() {
         </section>
 
         <aside className="h-fit rounded-xl bg-white p-6 shadow-sm">
-          <h2 className="text-xl font-bold text-gray-900">Seu pedido</h2>
+          {!carrinhoColaborativo ? (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <h2 className="text-xl font-bold text-gray-900">Seu pedido</h2>
 
-          {carrinho.length === 0 ? (
-            <p className="mt-4 text-gray-500">Seu carrinho está vazio.</p>
-          ) : (
-            <div className="mt-4">
-              <div className="space-y-4">
-                {carrinho.map((item, indice) => (
-                  <div
-                    key={`${item.produto.id}-${indice}`}
-                    className="border-b border-gray-200 pb-4"
+                <button
+                  type="button"
+                  onClick={abrirModalCarrinhoColaborativo}
+                  title="Criar pedido colaborativo"
+                  className="group flex cursor-pointer items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-100"
+                >
+                  <svg
+                    viewBox="0 0 32 28"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    className="h-6 w-7"
+                    aria-hidden="true"
                   >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1">
-                        <p className="break-words font-medium text-gray-900">
-                          {item.produto.nome}
-                        </p>
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M2.5 3.5h3l2.3 12.2h13.7l2.2-8.2H7.1"
+                    />
+                    <circle cx="10" cy="21.5" r="1.7" />
+                    <circle cx="20" cy="21.5" r="1.7" />
+                    <circle cx="23.8" cy="5" r="2.3" />
+                    <circle cx="28.3" cy="7.2" r="1.8" />
+                    <path
+                      strokeLinecap="round"
+                      d="M20.5 11c.8-2.1 2.1-3.1 3.8-3.1 1.8 0 3 .8 3.7 2.5"
+                    />
+                  </svg>
+                  <span>Colaborativo</span>
+                </button>
+              </div>
 
-                        {item.observacao && (
-                          <p className="mt-1 break-words text-sm text-gray-500">
-                            Obs.: {item.observacao}
-                          </p>
-                        )}
+              {carrinho.length === 0 ? (
+                <div className="mt-5">
+                  <p className="text-gray-500">Seu carrinho está vazio.</p>
 
-                        <p className="mt-1 text-sm text-gray-400">
-                          R$ {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
-                          cada
-                        </p>
+                  <button
+                    type="button"
+                    onClick={abrirModalCarrinhoColaborativo}
+                    className="mt-5 w-full cursor-pointer rounded-xl border border-dashed border-red-200 bg-red-50/60 p-4 text-left transition hover:bg-red-50"
+                  >
+                    <p className="font-semibold text-gray-900">
+                      Vai pedir com outras pessoas?
+                    </p>
+                    <p className="mt-1 text-sm leading-5 text-gray-500">
+                      Crie uma sessão e compartilhe um link com o grupo.
+                    </p>
+                    <p className="mt-3 text-sm font-semibold text-red-600">
+                      Criar pedido colaborativo →
+                    </p>
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-4">
+                  <div className="space-y-4">
+                    {carrinho.map((item, indice) => (
+                      <div
+                        key={`${item.produto.id}-${indice}`}
+                        className="border-b border-gray-200 pb-4"
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words font-medium text-gray-900">
+                              {item.produto.nome}
+                            </p>
+
+                            {item.observacao && (
+                              <p className="mt-1 break-words text-sm text-gray-500">
+                                Obs.: {item.observacao}
+                              </p>
+                            )}
+
+                            <p className="mt-1 text-sm text-gray-400">
+                              R${" "}
+                              {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
+                              cada
+                            </p>
+                          </div>
+
+                          <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
+                            R${" "}
+                            {(item.produto.preco * item.quantidade)
+                              .toFixed(2)
+                              .replace(".", ",")}
+                          </span>
+                        </div>
+
+                        <div className="mt-3 flex items-center justify-between">
+                          <div className="flex h-9 items-center overflow-hidden rounded-lg border border-gray-300">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                alterarQuantidadeCarrinho(
+                                  indice,
+                                  item.quantidade - 1,
+                                )
+                              }
+                              disabled={item.quantidade === 1}
+                              className="h-full w-9 cursor-pointer text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300"
+                            >
+                              −
+                            </button>
+                            <span className="flex h-full w-10 items-center justify-center text-sm font-semibold text-gray-900">
+                              {item.quantidade}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                alterarQuantidadeCarrinho(
+                                  indice,
+                                  item.quantidade + 1,
+                                )
+                              }
+                              className="h-full w-9 cursor-pointer text-gray-600 hover:bg-gray-100"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => removerItemCarrinho(indice)}
+                            className="cursor-pointer text-sm font-medium text-red-600 hover:text-red-700"
+                          >
+                            Remover
+                          </button>
+                        </div>
                       </div>
+                    ))}
+                  </div>
 
-                      <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
-                        R${" "}
-                        {(item.produto.preco * item.quantidade)
-                          .toFixed(2)
-                          .replace(".", ",")}
-                      </span>
-                    </div>
+                  <div className="mt-5 flex justify-between text-lg font-bold text-gray-900">
+                    <span>Total</span>
+                    <span>R$ {totalCarrinho.toFixed(2).replace(".", ",")}</span>
+                  </div>
 
-                    <div className="mt-3 flex items-center justify-between">
-                      <div className="flex h-9 items-center overflow-hidden rounded-lg border border-gray-300">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            alterarQuantidadeCarrinho(
-                              indice,
-                              item.quantidade - 1,
-                            )
-                          }
-                          disabled={item.quantidade === 1}
-                          className="h-full w-9 cursor-pointer text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300"
-                        >
-                          −
-                        </button>
+                  <button
+                    onClick={abrirCheckout}
+                    className="mt-6 w-full cursor-pointer rounded-lg bg-green-600 py-3 font-semibold text-white hover:bg-green-700"
+                  >
+                    Finalizar meu pedido
+                  </button>
 
-                        <span className="flex h-full w-10 items-center justify-center text-sm font-semibold text-gray-900">
-                          {item.quantidade}
-                        </span>
+                  <button
+                    type="button"
+                    onClick={abrirModalCarrinhoColaborativo}
+                    className="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-red-200 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+                  >
+                    Usar estes itens em um pedido colaborativo
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-red-500">
+                    Pedido colaborativo
+                  </p>
+                  <h2 className="mt-1 text-xl font-bold text-gray-900">
+                    Lobby de {carrinhoColaborativo.criador_nome}
+                  </h2>
+                  <p className="mt-1 text-sm text-gray-500">
+                    Você está como{" "}
+                    {carrinhoColaborativo.participante_atual.apelido}
+                    {carrinhoColaborativo.eh_criador ? " • criador" : ""}.
+                  </p>
+                </div>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            alterarQuantidadeCarrinho(
-                              indice,
-                              item.quantidade + 1,
-                            )
-                          }
-                          className="h-full w-9 cursor-pointer text-gray-600 hover:bg-gray-100"
-                        >
-                          +
-                        </button>
-                      </div>
+                <div className="rounded-xl bg-gray-900 px-3 py-2 text-center text-white">
+                  <p className="text-lg font-black leading-none">
+                    {carrinhoColaborativo.concluidos}/
+                    {carrinhoColaborativo.total_participantes}
+                  </p>
+                  <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
+                    prontos
+                  </p>
+                </div>
+              </div>
 
+              {carrinhoColaborativo.eh_criador &&
+                carrinhoColaborativo.status === "Aberto" && (
+                  <div className="mt-5 rounded-xl border border-red-100 bg-red-50 p-4">
+                    <p className="text-sm font-bold text-gray-900">
+                      Convide o grupo
+                    </p>
+                    <p className="mt-1 break-all text-xs leading-5 text-gray-500">
+                      {linkCompartilhamentoColaborativo()}
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => removerItemCarrinho(indice)}
-                        className="cursor-pointer text-sm font-medium text-red-600 hover:text-red-700"
+                        onClick={() => void copiarLinkCarrinho()}
+                        className="cursor-pointer rounded-lg bg-white px-3 py-2.5 text-sm font-semibold text-red-600 shadow-sm hover:bg-red-100"
                       >
-                        Remover
+                        {linkCopiado ? "✓ Copiado" : "Copiar link"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void compartilharLinkCarrinho()}
+                        className="cursor-pointer rounded-lg bg-red-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
+                      >
+                        Compartilhar
                       </button>
                     </div>
+                  </div>
+                )}
+
+              {carrinhoColaborativo.eh_criador &&
+                carrinhoColaborativo.status === "Aberto" &&
+                carrinhoColaborativo.total_participantes < 2 && (
+                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                    <p className="text-sm font-bold text-amber-900">
+                      Falta pelo menos mais uma pessoa
+                    </p>
+                    <p className="mt-1 text-sm leading-6 text-amber-800">
+                      O pedido colaborativo precisa de pelo menos 2
+                      participantes. Compartilhe o link acima. Se preferir fazer
+                      um pedido individual, use o botão "Encerrar sessão
+                      colaborativa" abaixo. Seus itens voltarão automaticamente
+                      para o carrinho normal.
+                    </p>
+                  </div>
+                )}
+
+              <div className="mt-5 space-y-2">
+                {carrinhoColaborativo.participantes.map((participante) => (
+                  <div
+                    key={participante.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 px-3 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-gray-900">
+                        {participante.apelido}
+                        {Boolean(participante.eh_criador) && (
+                          <span className="ml-1 text-xs font-medium text-red-500">
+                            criador
+                          </span>
+                        )}
+                      </p>
+                      <p
+                        className={`mt-0.5 text-xs font-semibold ${
+                          participante.status === "Concluido"
+                            ? "text-green-600"
+                            : "text-amber-600"
+                        }`}
+                      >
+                        {participante.status === "Concluido"
+                          ? "✓ Pronto"
+                          : "● Escolhendo produtos"}
+                      </p>
+                    </div>
+
+                    {carrinhoColaborativo.eh_criador &&
+                      !participante.eh_criador &&
+                      carrinhoColaborativo.status === "Aberto" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            solicitarRemocaoParticipanteColaborativo(
+                              participante.id,
+                            )
+                          }
+                          className="cursor-pointer rounded-lg px-2 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-100"
+                        >
+                          Remover
+                        </button>
+                      )}
                   </div>
                 ))}
               </div>
 
-              <div className="mt-5 flex justify-between text-lg font-bold text-gray-900">
-                <span>Total</span>
-                <span>R$ {totalCarrinho.toFixed(2).replace(".", ",")}</span>
+              {carrinhoColaborativo.participante_atual.status ===
+                "Escolhendo" && carrinhoColaborativo.status === "Aberto" ? (
+                <>
+                  <div className="mt-6 border-t border-gray-200 pt-5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold text-gray-900">Seus itens</h3>
+                      <span className="text-xs text-gray-400">
+                        Só você pode editar
+                      </span>
+                    </div>
+
+                    {meusItensColaborativos.length === 0 ? (
+                      <div className="mt-3 rounded-xl border border-dashed border-gray-300 p-4 text-center text-sm text-gray-500">
+                        Escolha seus produtos no cardápio.
+                      </div>
+                    ) : (
+                      <div className="mt-3 space-y-3">
+                        {meusItensColaborativos.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-xl border border-gray-200 p-3"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="font-medium text-gray-900">
+                                  {item.produto_nome}
+                                </p>
+                                {item.observacao && (
+                                  <p className="mt-1 text-xs text-gray-500">
+                                    Obs.: {item.observacao}
+                                  </p>
+                                )}
+                              </div>
+                              <p className="shrink-0 text-sm font-semibold text-gray-900">
+                                R$ {item.subtotal.toFixed(2).replace(".", ",")}
+                              </p>
+                            </div>
+
+                            <div className="mt-3 flex items-center justify-between">
+                              <div className="flex h-8 items-center overflow-hidden rounded-lg border border-gray-300">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void alterarQuantidadeItemColaborativo(
+                                      item,
+                                      item.quantidade - 1,
+                                    )
+                                  }
+                                  disabled={item.quantidade === 1}
+                                  className="h-full w-8 cursor-pointer text-gray-600 hover:bg-gray-100 disabled:text-gray-300"
+                                >
+                                  −
+                                </button>
+                                <span className="flex h-full w-9 items-center justify-center text-sm font-semibold">
+                                  {item.quantidade}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void alterarQuantidadeItemColaborativo(
+                                      item,
+                                      item.quantidade + 1,
+                                    )
+                                  }
+                                  className="h-full w-8 cursor-pointer text-gray-600 hover:bg-gray-100"
+                                >
+                                  +
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void removerItemCarrinhoColaborativo(item)
+                                }
+                                className="cursor-pointer text-xs font-semibold text-red-600"
+                              >
+                                Remover
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setConfirmacaoConclusaoAberta(true)}
+                    className="mt-5 w-full cursor-pointer rounded-xl bg-gray-900 py-3.5 font-semibold text-white hover:bg-black"
+                  >
+                    Concluir minha participação
+                  </button>
+                </>
+              ) : (
+                <div className="mt-6 border-t border-gray-200 pt-5">
+                  <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-center">
+                    <p className="font-bold text-green-800">
+                      {carrinhoColaborativo.status === "Finalizando"
+                        ? "O criador iniciou a finalização"
+                        : carrinhoColaborativo.status === "Finalizado"
+                          ? "Pedido colaborativo enviado"
+                          : carrinhoColaborativo.status === "Encerrado"
+                            ? "Sessão encerrada"
+                            : "Sua participação está concluída ✓"}
+                    </p>
+                    <p className="mt-1 text-sm leading-5 text-green-700">
+                      {carrinhoColaborativo.status === "Aberto"
+                        ? "Seus itens estão bloqueados. Acompanhe abaixo enquanto o restante do grupo termina."
+                        : "A sessão não aceita mais alterações."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-6 border-t border-gray-200 pt-5">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-gray-900">Pedido do grupo</h3>
+                  <span className="font-bold text-red-600">
+                    R$ {carrinhoColaborativo.total.toFixed(2).replace(".", ",")}
+                  </span>
+                </div>
+
+                <div className="mt-4 space-y-4">
+                  {carrinhoColaborativo.participantes.map((participante) => {
+                    const itensParticipante = carrinhoColaborativo.itens.filter(
+                      (item) => item.participante_id === participante.id,
+                    );
+
+                    return (
+                      <div
+                        key={participante.id}
+                        className="rounded-xl bg-gray-50 p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-bold text-gray-900">
+                            {participante.apelido}
+                          </p>
+                          <span
+                            className={`rounded-full px-2 py-1 text-[10px] font-bold ${
+                              participante.status === "Concluido"
+                                ? "bg-green-100 text-green-700"
+                                : "bg-amber-100 text-amber-700"
+                            }`}
+                          >
+                            {participante.status === "Concluido"
+                              ? "PRONTO"
+                              : "ESCOLHENDO"}
+                          </span>
+                        </div>
+                        {itensParticipante.length === 0 ? (
+                          <p className="mt-2 text-xs text-gray-400">
+                            Nenhum item ainda.
+                          </p>
+                        ) : (
+                          <div className="mt-2 space-y-1.5">
+                            {itensParticipante.map((item) => (
+                              <div
+                                key={item.id}
+                                className="flex justify-between gap-3 text-sm"
+                              >
+                                <span className="text-gray-600">
+                                  {item.quantidade}x {item.produto_nome}
+                                </span>
+                                <span className="font-medium text-gray-800">
+                                  R${" "}
+                                  {item.subtotal.toFixed(2).replace(".", ",")}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <button
-                onClick={abrirCheckout}
-                className="mt-6 w-full cursor-pointer rounded-lg bg-green-600 py-3 font-semibold text-white hover:bg-green-700"
-              >
-                Continuar pedido
-              </button>
+              {carrinhoColaborativo.eh_criador &&
+                carrinhoColaborativo.status === "Aberto" && (
+                  <button
+                    type="button"
+                    onClick={iniciarFinalizacaoCarrinhoColaborativo}
+                    disabled={
+                      !carrinhoColaborativo.todos_concluidos ||
+                      carrinhoColaborativo.itens.length === 0 ||
+                      carregandoColaborativo
+                    }
+                    className={`mt-6 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3.5 font-semibold transition ${
+                      carrinhoColaborativo.total_participantes < 2 &&
+                      carrinhoColaborativo.todos_concluidos
+                        ? "border border-gray-300 bg-gray-200 text-gray-600 hover:bg-gray-300"
+                        : "bg-green-600 text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-500"
+                    }`}
+                  >
+                    {carrinhoColaborativo.total_participantes < 2 &&
+                      carrinhoColaborativo.todos_concluidos && (
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          className="h-5 w-5"
+                        >
+                          <rect width="14" height="11" x="5" y="11" rx="2" />
+                          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                        </svg>
+                      )}
+
+                    {carrinhoColaborativo.todos_concluidos
+                      ? carrinhoColaborativo.total_participantes < 2
+                        ? "Checkout bloqueado"
+                        : "Prosseguir para checkout"
+                      : `Aguardando o grupo • ${carrinhoColaborativo.concluidos}/${carrinhoColaborativo.total_participantes}`}
+                  </button>
+                )}
+
+              {carrinhoColaborativo.status === "Aberto" &&
+                carrinhoColaborativo.eh_criador && (
+                  <button
+                    type="button"
+                    onClick={abrirConfirmacaoSaidaCarrinhoColaborativo}
+                    className="mt-3 w-full cursor-pointer rounded-xl border border-red-200 bg-red-50 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-100"
+                  >
+                    Encerrar sessão colaborativa
+                  </button>
+                )}
+
+              {carrinhoColaborativo.status === "Aberto" &&
+                !carrinhoColaborativo.eh_criador &&
+                carrinhoColaborativo.participante_atual.status ===
+                  "Escolhendo" && (
+                  <button
+                    type="button"
+                    onClick={abrirConfirmacaoSaidaCarrinhoColaborativo}
+                    className="mt-3 w-full cursor-pointer py-2 text-sm font-semibold text-gray-400 hover:text-red-600"
+                  >
+                    Sair da sessão
+                  </button>
+                )}
             </div>
           )}
         </aside>
@@ -1183,9 +3455,12 @@ export default function Home() {
                           return;
                         }
 
-                        salvarSessaoCliente(clienteId, nomeCliente, telefone);
-
-                        setEtapaCheckout("entrega");
+                        void concluirLoginCliente(
+                          clienteId,
+                          nomeCliente,
+                          telefone,
+                          "checkout",
+                        );
                       }}
                       className="mt-8 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700"
                     >
@@ -1945,41 +4220,98 @@ export default function Home() {
                 </div>
 
                 <div className="mt-4 rounded-xl border border-gray-200 p-5">
-                  <h4 className="font-bold text-gray-900">Itens do pedido</h4>
+                  <div className="flex items-center justify-between gap-4">
+                    <h4 className="font-bold text-gray-900">Itens do pedido</h4>
 
-                  <div className="mt-4 space-y-4">
-                    {carrinho.map((item, indice) => (
-                      <div
-                        key={`${item.produto.id}-${indice}`}
-                        className="flex items-start justify-between gap-5 border-b border-gray-100 pb-4 last:border-b-0 last:pb-0"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium text-gray-900">
-                            {item.quantidade}x {item.produto.nome}
-                          </p>
-
-                          <p className="mt-1 text-sm text-gray-500">
-                            R$ {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
-                            cada
-                          </p>
-
-                          {item.observacao && (
-                            <p className="mt-2 break-words text-sm text-gray-600">
-                              <span className="font-medium">Observação:</span>{" "}
-                              {item.observacao}
-                            </p>
-                          )}
-                        </div>
-
-                        <p className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
-                          R${" "}
-                          {(item.produto.preco * item.quantidade)
-                            .toFixed(2)
-                            .replace(".", ",")}
-                        </p>
-                      </div>
-                    ))}
+                    {carrinhoColaborativo && (
+                      <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-600">
+                        Colaborativo
+                      </span>
+                    )}
                   </div>
+
+                  {carrinhoColaborativo ? (
+                    <div className="mt-4 space-y-5">
+                      {carrinhoColaborativo.participantes.map(
+                        (participante) => {
+                          const itensParticipante =
+                            carrinhoColaborativo.itens.filter(
+                              (item) =>
+                                item.participante_id === participante.id,
+                            );
+
+                          if (itensParticipante.length === 0) {
+                            return null;
+                          }
+
+                          return (
+                            <div key={participante.id}>
+                              <p className="mb-2 text-sm font-bold text-red-600">
+                                {participante.apelido}
+                              </p>
+                              <div className="space-y-3">
+                                {itensParticipante.map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className="flex items-start justify-between gap-5 border-b border-gray-100 pb-3 last:border-0 last:pb-0"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <p className="font-medium text-gray-900">
+                                        {item.quantidade}x {item.produto_nome}
+                                      </p>
+                                      {item.observacao && (
+                                        <p className="mt-1 text-sm text-gray-500">
+                                          Obs.: {item.observacao}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <p className="shrink-0 font-semibold text-gray-900">
+                                      R${" "}
+                                      {item.subtotal
+                                        .toFixed(2)
+                                        .replace(".", ",")}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        },
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-4">
+                      {carrinho.map((item, indice) => (
+                        <div
+                          key={`${item.produto.id}-${indice}`}
+                          className="flex items-start justify-between gap-5 border-b border-gray-100 pb-4 last:border-b-0 last:pb-0"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-gray-900">
+                              {item.quantidade}x {item.produto.nome}
+                            </p>
+                            <p className="mt-1 text-sm text-gray-500">
+                              R${" "}
+                              {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
+                              cada
+                            </p>
+                            {item.observacao && (
+                              <p className="mt-2 break-words text-sm text-gray-600">
+                                <span className="font-medium">Observação:</span>{" "}
+                                {item.observacao}
+                              </p>
+                            )}
+                          </div>
+                          <p className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
+                            R${" "}
+                            {(item.produto.preco * item.quantidade)
+                              .toFixed(2)
+                              .replace(".", ",")}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-5 rounded-xl bg-gray-50 p-5">
@@ -2018,218 +4350,277 @@ export default function Home() {
               </div>
             )}
 
-            {etapaCheckout === "pedido_enviado" && pedidoCriado && (
-              <div className="p-6 sm:p-8">
-                {(() => {
-                  const detalhes = detalhesStatusPedido(
-                    pedidoCriado.status,
-                    pedidoCriado.tipo_entrega,
-                    pedidoCriado.motivo_status,
-                  );
+            {etapaCheckout === "pedido_enviado" &&
+              clienteLogado &&
+              pedidoCriado && (
+                <div className="p-6 sm:p-8">
+                  {(() => {
+                    const detalhes = detalhesStatusPedido(
+                      pedidoCriado.status,
+                      pedidoCriado.tipo_entrega,
+                      pedidoCriado.motivo_status,
+                    );
 
-                  const finalizado = pedidoFinalizado(pedidoCriado.status);
+                    const finalizado = pedidoFinalizado(pedidoCriado.status);
 
-                  return (
-                    <>
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={fecharPedidoEnviado}
-                          className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200"
-                        >
-                          ×
-                        </button>
-                      </div>
-
-                      <div className="mx-auto max-w-lg text-center">
-                        <div
-                          className={`mx-auto flex h-20 w-20 items-center justify-center rounded-full text-4xl font-bold transition-all duration-500 ${detalhes.corIcone}`}
-                        >
-                          {detalhes.icone}
+                    return (
+                      <>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={fecharPedidoEnviado}
+                            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200"
+                          >
+                            ×
+                          </button>
                         </div>
 
-                        <h2 className="mt-6 text-3xl font-bold text-gray-900">
-                          {detalhes.titulo}
-                        </h2>
-
-                        <p className="mt-3 text-gray-500">
-                          {detalhes.descricao}
-                        </p>
-
-                        <div
-                          className={`mt-6 inline-flex rounded-full px-4 py-2 text-sm font-semibold ${detalhes.corStatus}`}
-                        >
-                          {pedidoCriado.status}
-                        </div>
-                      </div>
-
-                      {!["Recusado", "Cancelado"].includes(
-                        pedidoCriado.status,
-                      ) && (
-                        <div className="mx-auto mt-8 max-w-lg">
-                          <div className="h-2 overflow-hidden rounded-full bg-gray-200">
-                            <div
-                              className={`h-full rounded-full transition-all duration-700 ${detalhes.corBarra}`}
-                              style={{
-                                width: `${progressoPedido(pedidoCriado)}%`,
-                              }}
-                            />
+                        <div className="mx-auto max-w-lg text-center">
+                          <div
+                            className={`mx-auto flex h-20 w-20 items-center justify-center rounded-full text-4xl font-bold transition-all duration-500 ${detalhes.corIcone}`}
+                          >
+                            {detalhes.icone}
                           </div>
 
-                          <div className="mt-2 flex justify-between text-xs text-gray-400">
-                            <span>Recebido</span>
+                          <h2 className="mt-6 text-3xl font-bold text-gray-900">
+                            {detalhes.titulo}
+                          </h2>
 
-                            <span>
-                              {pedidoCriado.tipo_entrega === "Entrega"
-                                ? "Entrega"
-                                : "Retirada"}
-                            </span>
+                          <p className="mt-3 text-gray-500">
+                            {detalhes.descricao}
+                          </p>
+
+                          <div
+                            className={`mt-6 inline-flex rounded-full px-4 py-2 text-sm font-semibold ${detalhes.corStatus}`}
+                          >
+                            {pedidoCriado.status}
                           </div>
                         </div>
-                      )}
 
-                      {(pedidoCriado.status === "Recusado" ||
-                        pedidoCriado.status === "Cancelado") &&
-                        pedidoCriado.motivo_status && (
-                          <div className="mx-auto mt-7 max-w-lg rounded-xl border border-red-200 bg-red-50 p-5 text-left">
-                            <p className="font-semibold text-red-800">
-                              {pedidoCriado.status === "Recusado"
-                                ? "Motivo da recusa"
-                                : "Motivo do cancelamento"}
-                            </p>
+                        {!["Recusado", "Cancelado"].includes(
+                          pedidoCriado.status,
+                        ) && (
+                          <div className="mx-auto mt-8 max-w-lg">
+                            <div className="h-2 overflow-hidden rounded-full bg-gray-200">
+                              <div
+                                className={`h-full rounded-full transition-all duration-700 ${detalhes.corBarra}`}
+                                style={{
+                                  width: `${progressoPedido(pedidoCriado)}%`,
+                                }}
+                              />
+                            </div>
 
-                            <p className="mt-2 text-sm leading-6 text-red-700">
-                              {pedidoCriado.motivo_status}
-                            </p>
+                            <div className="mt-2 flex justify-between text-xs text-gray-400">
+                              <span>Recebido</span>
+
+                              <span>
+                                {pedidoCriado.tipo_entrega === "Entrega"
+                                  ? "Entrega"
+                                  : "Retirada"}
+                              </span>
+                            </div>
                           </div>
                         )}
 
-                      <div className="mt-8 rounded-2xl border border-gray-200 bg-gray-50 p-6">
-                        <div className="flex items-center justify-between border-b border-gray-200 pb-5">
-                          <div>
-                            <p className="text-sm text-gray-500">
-                              Número do pedido
-                            </p>
+                        {!finalizado && (
+                          <div className="mx-auto mt-6 max-w-lg rounded-xl border border-gray-200 bg-white p-5 text-left shadow-sm">
+                            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                              <div>
+                                <p className="font-semibold text-gray-900">
+                                  Notificações do pedido
+                                </p>
 
-                            <p className="mt-1 text-2xl font-bold text-gray-900">
-                              #{pedidoCriado.id}
-                            </p>
+                                <p className="mt-1 text-sm leading-6 text-gray-500">
+                                  Receba atualizações mesmo com o iziDelivery em
+                                  segundo plano.
+                                </p>
+                              </div>
+
+                              {notificacoesAtivas ? (
+                                <span className="inline-flex shrink-0 items-center rounded-full bg-green-100 px-3 py-2 text-sm font-semibold text-green-700">
+                                  ✓ Ativadas
+                                </span>
+                              ) : permissaoNotificacoes === "denied" ? (
+                                <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-800">
+                                  ! Bloqueadas
+                                </span>
+                              ) : notificacoesSuportadas ? (
+                                <button
+                                  type="button"
+                                  onClick={ativarNotificacoes}
+                                  disabled={ativandoNotificacoes}
+                                  className="shrink-0 cursor-pointer rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {ativandoNotificacoes
+                                    ? "Ativando..."
+                                    : "Ativar notificações"}
+                                </button>
+                              ) : (
+                                <span className="inline-flex shrink-0 items-center rounded-full bg-gray-100 px-3 py-2 text-sm font-semibold text-gray-600">
+                                  Indisponíveis
+                                </span>
+                              )}
+                            </div>
+
+                            {erroNotificacoes && (
+                              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-5 text-amber-800">
+                                {erroNotificacoes}
+                              </div>
+                            )}
+
+                            {!notificacoesSuportadas && (
+                              <p className="mt-3 text-xs leading-5 text-gray-400">
+                                No celular, as notificações exigem que o site
+                                seja aberto por HTTPS.
+                              </p>
+                            )}
                           </div>
+                        )}
 
-                          <div className="text-right">
-                            <p className="text-sm text-gray-500">Total</p>
-
-                            <p className="mt-1 text-2xl font-bold text-red-600">
-                              R${" "}
-                              {pedidoCriado.total.toFixed(2).replace(".", ",")}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="mt-5 grid gap-5 sm:grid-cols-2">
-                          <div>
-                            <p className="text-sm font-medium text-gray-500">
-                              Recebimento
-                            </p>
-
-                            <p className="mt-1 font-semibold text-gray-900">
-                              {pedidoCriado.tipo_entrega === "Entrega"
-                                ? "Tele-entrega"
-                                : "Retirada no estabelecimento"}
-                            </p>
-                          </div>
-
-                          <div>
-                            <p className="text-sm font-medium text-gray-500">
-                              Pagamento
-                            </p>
-
-                            <p className="mt-1 font-semibold text-gray-900">
-                              {pedidoCriado.forma_pagamento === "Pix"
-                                ? "PIX"
-                                : "Dinheiro"}
-                            </p>
-                          </div>
-                        </div>
-
-                        {pedidoCriado.tipo_entrega === "Entrega" &&
-                          enderecoConfirmacao && (
-                            <div className="mt-5 border-t border-gray-200 pt-5">
-                              <p className="text-sm font-medium text-gray-500">
-                                Entregar em
+                        {(pedidoCriado.status === "Recusado" ||
+                          pedidoCriado.status === "Cancelado") &&
+                          pedidoCriado.motivo_status && (
+                            <div className="mx-auto mt-7 max-w-lg rounded-xl border border-red-200 bg-red-50 p-5 text-left">
+                              <p className="font-semibold text-red-800">
+                                {pedidoCriado.status === "Recusado"
+                                  ? "Motivo da recusa"
+                                  : "Motivo do cancelamento"}
                               </p>
 
-                              <p className="mt-2 font-semibold text-gray-900">
-                                {enderecoConfirmacao.logradouro},{" "}
-                                {enderecoConfirmacao.numero}
-                              </p>
-
-                              <p className="mt-1 text-sm text-gray-500">
-                                {enderecoConfirmacao.bairro} -{" "}
-                                {enderecoConfirmacao.cidade}
+                              <p className="mt-2 text-sm leading-6 text-red-700">
+                                {pedidoCriado.motivo_status}
                               </p>
                             </div>
                           )}
 
-                        {pedidoCriado.tipo_entrega === "Retirada" && (
-                          <div className="mt-5 border-t border-gray-200 pt-5">
-                            <p className="text-sm font-medium text-gray-500">
-                              Retirada
-                            </p>
+                        <div className="mt-8 rounded-2xl border border-gray-200 bg-gray-50 p-6">
+                          <div className="flex items-center justify-between border-b border-gray-200 pb-5">
+                            <div>
+                              <p className="text-sm text-gray-500">
+                                Número do pedido
+                              </p>
 
-                            <p className="mt-2 font-semibold text-gray-900">
-                              Cliente retira no estabelecimento
-                            </p>
-                          </div>
-                        )}
-                      </div>
+                              <p className="mt-1 text-2xl font-bold text-gray-900">
+                                #{pedidoCriado.id}
+                              </p>
+                            </div>
 
-                      {clientePodeCancelarPedido(pedidoCriado.status) && (
-                        <button
-                          type="button"
-                          onClick={abrirCancelamentoCliente}
-                          className="mt-6 w-full cursor-pointer rounded-xl border-2 border-red-200 bg-red-50 py-3.5 font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-100"
-                        >
-                          Cancelar pedido
-                        </button>
-                      )}
+                            <div className="text-right">
+                              <p className="text-sm text-gray-500">Total</p>
 
-                      {!finalizado ? (
-                        <>
-                          <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-center">
-                            <p className="text-sm text-blue-800">
-                              Esta tela será atualizada automaticamente quando o
-                              estabelecimento alterar o status.
-                            </p>
+                              <p className="mt-1 text-2xl font-bold text-red-600">
+                                R${" "}
+                                {pedidoCriado.total
+                                  .toFixed(2)
+                                  .replace(".", ",")}
+                              </p>
+                            </div>
                           </div>
 
+                          <div className="mt-5 grid gap-5 sm:grid-cols-2">
+                            <div>
+                              <p className="text-sm font-medium text-gray-500">
+                                Recebimento
+                              </p>
+
+                              <p className="mt-1 font-semibold text-gray-900">
+                                {pedidoCriado.tipo_entrega === "Entrega"
+                                  ? "Tele-entrega"
+                                  : "Retirada no estabelecimento"}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-sm font-medium text-gray-500">
+                                Pagamento
+                              </p>
+
+                              <p className="mt-1 font-semibold text-gray-900">
+                                {pedidoCriado.forma_pagamento === "Pix"
+                                  ? "PIX"
+                                  : "Dinheiro"}
+                              </p>
+                            </div>
+                          </div>
+
+                          {pedidoCriado.tipo_entrega === "Entrega" &&
+                            enderecoConfirmacao && (
+                              <div className="mt-5 border-t border-gray-200 pt-5">
+                                <p className="text-sm font-medium text-gray-500">
+                                  Entregar em
+                                </p>
+
+                                <p className="mt-2 font-semibold text-gray-900">
+                                  {enderecoConfirmacao.logradouro},{" "}
+                                  {enderecoConfirmacao.numero}
+                                </p>
+
+                                <p className="mt-1 text-sm text-gray-500">
+                                  {enderecoConfirmacao.bairro} -{" "}
+                                  {enderecoConfirmacao.cidade}
+                                </p>
+                              </div>
+                            )}
+
+                          {pedidoCriado.tipo_entrega === "Retirada" && (
+                            <div className="mt-5 border-t border-gray-200 pt-5">
+                              <p className="text-sm font-medium text-gray-500">
+                                Retirada
+                              </p>
+
+                              <p className="mt-2 font-semibold text-gray-900">
+                                Cliente retira no estabelecimento
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        {clientePodeCancelarPedido(pedidoCriado.status) && (
                           <button
                             type="button"
-                            onClick={fecharPedidoEnviado}
-                            className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700"
+                            onClick={abrirCancelamentoCliente}
+                            className="mt-6 w-full cursor-pointer rounded-xl border-2 border-red-200 bg-red-50 py-3.5 font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-100"
                           >
-                            Voltar ao cardápio
+                            Cancelar pedido
                           </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={encerrarAcompanhamentoPedido}
-                          className="mt-6 w-full cursor-pointer rounded-xl bg-gray-900 py-4 font-semibold text-white hover:bg-black"
-                        >
-                          Encerrar acompanhamento
-                        </button>
-                      )}
-                    </>
-                  );
-                })()}
-              </div>
-            )}
+                        )}
+
+                        {!finalizado ? (
+                          <>
+                            <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-center">
+                              <p className="text-sm text-blue-800">
+                                Esta tela será atualizada automaticamente quando
+                                o estabelecimento alterar o status.
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={fecharPedidoEnviado}
+                              className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700"
+                            >
+                              Voltar ao cardápio
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={encerrarAcompanhamentoPedido}
+                            className="mt-6 w-full cursor-pointer rounded-xl bg-gray-900 py-4 font-semibold text-white hover:bg-black"
+                          >
+                            Encerrar acompanhamento
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
           </div>
         </div>
       )}
 
-      {pedidoCriado && !checkoutAberto && (
+      {clienteLogado && pedidoCriado && !checkoutAberto && (
         <button
           type="button"
           onClick={abrirAcompanhamentoPedido}
@@ -2389,6 +4780,548 @@ export default function Home() {
         </div>
       )}
 
+      {modalColaborativoAberto && (
+        <div
+          onClick={fecharModalCarrinhoColaborativo}
+          className="fixed inset-0 z-[145] flex cursor-pointer items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(evento) => evento.stopPropagation()}
+            className="w-full max-w-lg cursor-default rounded-2xl bg-white p-6 shadow-2xl sm:p-7"
+          >
+            <div className="flex items-start justify-between gap-5">
+              <div>
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-red-600">
+                  <svg
+                    viewBox="0 0 32 28"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    className="h-8 w-9"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M2.5 3.5h3l2.3 12.2h13.7l2.2-8.2H7.1"
+                    />
+                    <circle cx="10" cy="21.5" r="1.7" />
+                    <circle cx="20" cy="21.5" r="1.7" />
+                    <circle cx="23.8" cy="5" r="2.3" />
+                    <circle cx="28.3" cy="7.2" r="1.8" />
+                    <path
+                      strokeLinecap="round"
+                      d="M20.5 11c.8-2.1 2.1-3.1 3.8-3.1 1.8 0 3 .8 3.7 2.5"
+                    />
+                  </svg>
+                </div>
+                <h2 className="mt-4 text-2xl font-bold text-gray-900">
+                  Criar pedido colaborativo
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-gray-500">
+                  Será gerado um link exclusivo. Quem receber entra apenas com
+                  um apelido e escolhe os próprios produtos.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={fecharModalCarrinhoColaborativo}
+                disabled={carregandoColaborativo}
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-6 space-y-3 rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
+              <p>• Cada pessoa poderá alterar somente os próprios itens.</p>
+              <p>• Ao concluir, os itens daquela pessoa serão bloqueados.</p>
+              <p>
+                • O checkout será liberado para você quando o lobby chegar a
+                todos prontos.
+              </p>
+              {carrinho.length > 0 && (
+                <p className="font-semibold text-gray-900">
+                  • Seus {carrinho.length} item(ns) atuais entrarão na sessão
+                  automaticamente.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void criarCarrinhoColaborativo()}
+              disabled={carregandoColaborativo}
+              className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {carregandoColaborativo
+                ? "Criando sessão..."
+                : "Criar sessão e gerar link"}
+            </button>
+
+            {erroColaborativo && (
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {erroColaborativo}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(conviteColaborativo || erroConviteColaborativo) &&
+        !carrinhoColaborativo &&
+        sessaoTokenColaborativa && (
+          <div className="fixed inset-0 z-[170] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl sm:p-7">
+              {conviteColaborativo ? (
+                <>
+                  <div className="text-center">
+                    <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-red-50 text-2xl">
+                      🛒
+                    </div>
+                    <p className="mt-4 text-sm font-semibold uppercase tracking-wide text-red-500">
+                      Convite colaborativo
+                    </p>
+                    <h2 className="mt-1 text-2xl font-bold text-gray-900">
+                      Pedido de {conviteColaborativo.criador_nome}
+                    </h2>
+                    <p className="mt-2 text-sm leading-6 text-gray-500">
+                      Informe somente um apelido para entrar. Não é necessário
+                      criar uma conta.
+                    </p>
+                  </div>
+
+                  {conviteColaborativo.disponivel_para_entrada ? (
+                    <>
+                      <label className="mt-7 block text-sm font-semibold text-gray-700">
+                        Seu apelido
+                      </label>
+                      <input
+                        type="text"
+                        value={apelidoColaborativo}
+                        onChange={(evento) => {
+                          setApelidoColaborativo(evento.target.value);
+                          setErroConviteColaborativo("");
+                        }}
+                        onKeyDown={(evento) => {
+                          if (
+                            evento.key === "Enter" &&
+                            apelidoColaborativo.trim().length >= 2
+                          ) {
+                            void entrarPorLinkColaborativo();
+                          }
+                        }}
+                        maxLength={80}
+                        autoFocus
+                        placeholder="Ex.: Murilo, Gui, Anderson..."
+                        className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-lg text-gray-900 outline-none focus:border-red-500"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => void entrarPorLinkColaborativo()}
+                        disabled={
+                          carregandoConviteColaborativo ||
+                          apelidoColaborativo.trim().length < 2
+                        }
+                        className="mt-5 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {carregandoConviteColaborativo
+                          ? "Entrando..."
+                          : "Entrar no pedido"}
+                      </button>
+                    </>
+                  ) : (
+                    <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-4 text-center text-sm text-gray-600">
+                      Esta sessão já está em finalização ou foi encerrada.
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-center">
+                  <h2 className="text-xl font-bold text-gray-900">
+                    Link indisponível
+                  </h2>
+                </div>
+              )}
+
+              {erroConviteColaborativo && (
+                <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  {erroConviteColaborativo}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+      {confirmacaoConclusaoAberta && carrinhoColaborativo && (
+        <div className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <h2 className="text-xl font-bold text-gray-900">
+              Concluir sua participação?
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-gray-500">
+              Após a confirmação, não será mais possível adicionar, remover ou
+              alterar seus itens neste pedido.
+            </p>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmacaoConclusaoAberta(false)}
+                disabled={finalizandoParticipacao}
+                className="flex-1 cursor-pointer rounded-xl border border-gray-300 py-3 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => void concluirParticipacaoColaborativa()}
+                disabled={finalizandoParticipacao}
+                className="flex-1 cursor-pointer rounded-xl bg-red-600 py-3 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {finalizandoParticipacao ? "Concluindo..." : "Sim, concluir"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {participanteParaRemover && (
+        <div
+          className="fixed inset-0 z-[185] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget) {
+              fecharRemocaoParticipanteColaborativo();
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-red-500">
+                  Remover participante
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-gray-900">
+                  Remover {participanteParaRemover.apelido}?
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={fecharRemocaoParticipanteColaborativo}
+                disabled={removendoParticipante}
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-red-100 bg-red-50 p-4">
+              <p className="text-sm leading-6 text-red-800">
+                Os produtos adicionados por {participanteParaRemover.apelido}{" "}
+                também serão removidos do pedido colaborativo.
+              </p>
+            </div>
+
+            {erroRemocaoParticipante && (
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {erroRemocaoParticipante}
+              </div>
+            )}
+
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={fecharRemocaoParticipanteColaborativo}
+                disabled={removendoParticipante}
+                className="flex-1 cursor-pointer rounded-xl border border-gray-300 py-3 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmarRemocaoParticipanteColaborativo()}
+                disabled={removendoParticipante}
+                className="flex-1 cursor-pointer rounded-xl bg-red-600 py-3 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {removendoParticipante ? "Removendo..." : "Sim, remover"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmacaoSaidaColaborativa && carrinhoColaborativo && (
+        <div
+          className="fixed inset-0 z-[190] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          onMouseDown={(evento) => {
+            if (evento.target === evento.currentTarget) {
+              fecharConfirmacaoSaidaCarrinhoColaborativo();
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-red-500">
+                  {confirmacaoSaidaColaborativa === "encerrar"
+                    ? "Encerrar pedido colaborativo"
+                    : "Sair do pedido colaborativo"}
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-gray-900">
+                  {confirmacaoSaidaColaborativa === "encerrar"
+                    ? "Encerrar esta sessão para todos?"
+                    : "Deseja sair desta sessão?"}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={fecharConfirmacaoSaidaCarrinhoColaborativo}
+                disabled={carregandoColaborativo}
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-red-100 bg-red-50 p-4">
+              <p className="text-sm leading-6 text-red-800">
+                {confirmacaoSaidaColaborativa === "encerrar"
+                  ? "A sessão será encerrada para todos e o link deixará de aceitar acessos. Seus próprios itens voltarão para o carrinho normal para que você possa continuar com um pedido individual."
+                  : "Seus itens serão removidos deste pedido colaborativo. Os itens das outras pessoas permanecerão normalmente."}
+              </p>
+            </div>
+
+            {erroSaidaColaborativa && (
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {erroSaidaColaborativa}
+              </div>
+            )}
+
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={fecharConfirmacaoSaidaCarrinhoColaborativo}
+                disabled={carregandoColaborativo}
+                className="flex-1 cursor-pointer rounded-xl border border-gray-300 py-3 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => void sairOuEncerrarCarrinhoColaborativo()}
+                disabled={carregandoColaborativo}
+                className="flex-1 cursor-pointer rounded-xl bg-red-600 py-3 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {carregandoColaborativo
+                  ? "Processando..."
+                  : confirmacaoSaidaColaborativa === "encerrar"
+                    ? "Sim, encerrar"
+                    : "Sim, sair"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {avisoColaborativo && (
+        <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-2xl font-bold text-red-600">
+              !
+            </div>
+
+            <h2 className="mt-5 text-xl font-bold text-gray-900">
+              {avisoColaborativo.titulo}
+            </h2>
+
+            <p className="mt-3 text-sm leading-6 text-gray-600">
+              {avisoColaborativo.descricao}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setAvisoColaborativo(null)}
+              className="mt-6 w-full cursor-pointer rounded-xl bg-gray-900 py-3.5 font-semibold text-white hover:bg-black"
+            >
+              Entendi
+            </button>
+          </div>
+        </div>
+      )}
+
+      {loginCabecalhoAberto && (
+        <div
+          onClick={fecharLoginCabecalho}
+          className="fixed inset-0 z-[140] flex cursor-pointer items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(evento) => evento.stopPropagation()}
+            className="w-full max-w-md cursor-default rounded-2xl bg-white p-6 shadow-2xl sm:p-7"
+          >
+            <div className="flex items-start justify-between gap-5">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-900">
+                  Entrar ou cadastrar
+                </h2>
+
+                <p className="mt-2 text-sm leading-6 text-gray-500">
+                  Use seu telefone para acessar sua conta e acompanhar seus
+                  pedidos.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={fecharLoginCabecalho}
+                disabled={carregandoLogin}
+                className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-2xl text-gray-500 hover:bg-gray-200 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            {clienteLoginEncontrado ? (
+              <div className="mt-7">
+                <div className="rounded-xl border border-green-200 bg-green-50 p-5">
+                  <p className="text-sm font-medium text-green-700">
+                    Cadastro encontrado
+                  </p>
+
+                  <p className="mt-2 text-xl font-bold text-gray-900">
+                    {clienteLoginEncontrado.nome}
+                  </p>
+
+                  <p className="mt-1 text-sm text-gray-500">
+                    {formatarTelefone(telefoneLogin)}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={entrarClienteCabecalho}
+                  disabled={carregandoLogin}
+                  className="mt-5 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {carregandoLogin
+                    ? "Entrando..."
+                    : `Entrar como ${clienteLoginEncontrado.nome}`}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClienteLoginEncontrado(null);
+                    setClienteLoginNaoEncontrado(false);
+                    setNomeLogin("");
+                    setErroLogin("");
+                  }}
+                  disabled={carregandoLogin}
+                  className="mt-3 w-full cursor-pointer py-2 text-sm font-medium text-gray-500 hover:text-gray-800 disabled:opacity-50"
+                >
+                  Usar outro número
+                </button>
+              </div>
+            ) : clienteLoginNaoEncontrado ? (
+              <div className="mt-7">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700">
+                    Telefone
+                  </label>
+
+                  <input
+                    type="text"
+                    value={formatarTelefone(telefoneLogin)}
+                    disabled
+                    className="mt-2 w-full rounded-xl border border-gray-200 bg-gray-100 px-4 py-4 text-gray-500"
+                  />
+                </div>
+
+                <div className="mt-5">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Como gostaria de ser chamado?
+                  </label>
+
+                  <input
+                    type="text"
+                    value={nomeLogin}
+                    onChange={(evento) => {
+                      setNomeLogin(evento.target.value);
+                      setErroLogin("");
+                    }}
+                    autoFocus
+                    placeholder="Seu nome"
+                    className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-gray-900 outline-none focus:border-red-500"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={cadastrarClienteCabecalho}
+                  disabled={carregandoLogin || nomeLogin.trim().length < 2}
+                  className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {carregandoLogin ? "Cadastrando..." : "Cadastrar e entrar"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClienteLoginNaoEncontrado(false);
+                    setNomeLogin("");
+                    setErroLogin("");
+                  }}
+                  disabled={carregandoLogin}
+                  className="mt-3 w-full cursor-pointer py-2 text-sm font-medium text-gray-500 hover:text-gray-800 disabled:opacity-50"
+                >
+                  ← Voltar
+                </button>
+              </div>
+            ) : (
+              <div className="mt-7">
+                <label className="block text-sm font-medium text-gray-700">
+                  Telefone
+                </label>
+
+                <input
+                  type="tel"
+                  value={telefoneLogin}
+                  onChange={(evento) => {
+                    setTelefoneLogin(evento.target.value);
+                    setErroLogin("");
+                  }}
+                  onKeyDown={(evento) => {
+                    if (evento.key === "Enter" && telefoneLogin.trim()) {
+                      void buscarClienteCabecalho();
+                    }
+                  }}
+                  autoFocus
+                  placeholder="(54) 99999-9999"
+                  className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-lg text-gray-900 outline-none focus:border-red-500"
+                />
+
+                <button
+                  type="button"
+                  onClick={buscarClienteCabecalho}
+                  disabled={carregandoLogin || !telefoneLogin.trim()}
+                  className="mt-6 w-full cursor-pointer rounded-xl bg-red-600 py-4 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {carregandoLogin ? "Consultando..." : "Continuar"}
+                </button>
+              </div>
+            )}
+
+            {erroLogin && (
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                {erroLogin}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {editarPerfilAberto && (
         <div
           onClick={() => setEditarPerfilAberto(false)}
@@ -2474,7 +5407,7 @@ export default function Home() {
               <div className="flex min-h-[320px] items-center justify-center bg-gray-100 p-6">
                 {produtoSelecionado.imagem_url ? (
                   <img
-                    src={`http://127.0.0.1:8000${produtoSelecionado.imagem_url}`}
+                    src={`${API_URL}${produtoSelecionado.imagem_url}`}
                     alt={produtoSelecionado.nome}
                     className="max-h-[520px] w-full rounded-xl object-cover"
                   />
@@ -2563,10 +5496,28 @@ export default function Home() {
 
                     <button
                       type="button"
-                      onClick={adicionarProdutoSelecionado}
-                      className="flex flex-1 cursor-pointer items-center justify-between rounded-xl bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700"
+                      onClick={() => void adicionarProdutoSelecionado()}
+                      disabled={
+                        adicionandoProdutoColaborativo ||
+                        Boolean(
+                          carrinhoColaborativo &&
+                          (carrinhoColaborativo.status !== "Aberto" ||
+                            carrinhoColaborativo.participante_atual.status !==
+                              "Escolhendo"),
+                        )
+                      }
+                      className="flex flex-1 cursor-pointer items-center justify-between rounded-xl bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      <span>Adicionar ao pedido</span>
+                      <span>
+                        {adicionandoProdutoColaborativo
+                          ? "Adicionando..."
+                          : carrinhoColaborativo?.participante_atual.status ===
+                              "Concluido"
+                            ? "Participação concluída"
+                            : carrinhoColaborativo
+                              ? "Adicionar aos meus itens"
+                              : "Adicionar ao pedido"}
+                      </span>
 
                       <span>
                         R${" "}

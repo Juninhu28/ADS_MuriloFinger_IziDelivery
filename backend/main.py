@@ -9,30 +9,59 @@ from fastapi import (
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from uuid import uuid4
+import asyncio
+import json
+import os
 import shutil
 from fastapi.middleware.cors import CORSMiddleware
 from database import conectar_banco
 from pydantic import BaseModel, Field
 from typing import Literal
+from dotenv import load_dotenv
+from pywebpush import webpush, WebPushException
 import re
 import hashlib
 import hmac
 import secrets
 
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+origens_cors = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+
+origens_extras = [
+    origem.strip()
+    for origem in os.getenv("CORS_ORIGINS", "").split(",")
+    if origem.strip()
+]
+
+origens_cors.extend(origens_extras)
+
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+VAPID_PRIVATE_KEY_PATH = Path(
+    os.getenv(
+        "VAPID_PRIVATE_KEY_PATH",
+        str(BASE_DIR / "private_key.pem"),
+    )
+)
+VAPID_SUBJECT = os.getenv(
+    "VAPID_SUBJECT",
+    "mailto:izidelivery@example.com",
+).strip()
+
 app = FastAPI(title="iziDelivery API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads" / "produtos"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -70,6 +99,157 @@ class GerenciadorPedidos:
 
 
 gerenciador_pedidos = GerenciadorPedidos()
+
+
+def conteudo_notificacao_pedido(
+    pedido_id: int,
+    status: str,
+    tipo_entrega: str,
+    motivo: str | None = None,
+):
+    if status == "Confirmado":
+        titulo = f"Pedido #{pedido_id} confirmado"
+        corpo = "O estabelecimento aceitou seu pedido."
+    elif status == "Em Preparação":
+        titulo = f"Pedido #{pedido_id} em preparação"
+        corpo = "Seu pedido já está sendo preparado."
+    elif status == "Pronto":
+        titulo = f"Pedido #{pedido_id} pronto"
+        corpo = (
+            "Seu pedido já pode ser retirado no estabelecimento."
+            if tipo_entrega == "Retirada"
+            else "Seu pedido está pronto e seguirá para entrega."
+        )
+    elif status == "Saiu para Entrega":
+        titulo = f"Pedido #{pedido_id} saiu para entrega"
+        corpo = "Seu pedido está a caminho do endereço informado."
+    elif status == "Concluído":
+        titulo = f"Pedido #{pedido_id} concluído"
+        corpo = (
+            "A retirada do pedido foi concluída."
+            if tipo_entrega == "Retirada"
+            else "A entrega do pedido foi concluída."
+        )
+    elif status == "Recusado":
+        titulo = f"Pedido #{pedido_id} recusado"
+        corpo = motivo or "O estabelecimento não pôde aceitar este pedido."
+    elif status == "Cancelado":
+        titulo = f"Pedido #{pedido_id} cancelado"
+        corpo = motivo or "O pedido foi cancelado pelo estabelecimento."
+    else:
+        titulo = f"Pedido #{pedido_id} atualizado"
+        corpo = f"Novo status: {status}."
+
+    return {
+        "title": titulo,
+        "body": corpo,
+        "status": status,
+        "pedido_id": pedido_id,
+        "url": f"/?acompanharPedido={pedido_id}",
+        "tag": f"izidelivery-pedido-{pedido_id}",
+    }
+
+
+def enviar_push_cliente(
+    cliente_id: int,
+    pedido_id: int,
+    status: str,
+    tipo_entrega: str,
+    motivo: str | None = None,
+):
+    if not VAPID_PUBLIC_KEY or not VAPID_PRIVATE_KEY_PATH.exists():
+        print(
+            "Web Push não enviado: configure VAPID_PUBLIC_KEY "
+            "e VAPID_PRIVATE_KEY_PATH."
+        )
+        return
+
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT
+                id,
+                endpoint,
+                p256dh,
+                auth
+            FROM push_subscription
+            WHERE cliente_id = %s
+              AND ativo = TRUE
+            """,
+            (cliente_id,),
+        )
+
+        inscricoes = cursor.fetchall()
+
+        if not inscricoes:
+            return
+
+        payload = json.dumps(
+            conteudo_notificacao_pedido(
+                pedido_id,
+                status,
+                tipo_entrega,
+                motivo,
+            ),
+            ensure_ascii=False,
+        )
+
+        inscricoes_invalidas = []
+
+        for inscricao in inscricoes:
+            try:
+                webpush(
+                    subscription_info={
+                        "endpoint": inscricao["endpoint"],
+                        "keys": {
+                            "p256dh": inscricao["p256dh"],
+                            "auth": inscricao["auth"],
+                        },
+                    },
+                    data=payload,
+                    vapid_private_key=str(VAPID_PRIVATE_KEY_PATH),
+                    vapid_claims={
+                        "sub": VAPID_SUBJECT,
+                    },
+                )
+            except WebPushException as erro:
+                status_code = (
+                    erro.response.status_code
+                    if erro.response is not None
+                    else None
+                )
+
+                if status_code in (404, 410):
+                    inscricoes_invalidas.append(inscricao["id"])
+                else:
+                    print(
+                        f"Falha ao enviar Web Push para inscrição "
+                        f"{inscricao['id']}: {erro}"
+                    )
+
+        if inscricoes_invalidas:
+            marcadores = ", ".join(
+                ["%s"] * len(inscricoes_invalidas)
+            )
+
+            cursor.execute(
+                f"""
+                UPDATE push_subscription
+                SET ativo = FALSE
+                WHERE id IN ({marcadores})
+                """,
+                tuple(inscricoes_invalidas),
+            )
+
+            conexao.commit()
+
+    finally:
+        cursor.close()
+        conexao.close()
+
 
 
 class ProdutoNovo(BaseModel):
@@ -164,6 +344,39 @@ class PedidoNovo(BaseModel):
     itens: list[ItemPedidoNovo]
 
 
+class CarrinhoColaborativoCriar(BaseModel):
+    cliente_id: int
+    itens: list[ItemPedidoNovo] = Field(default_factory=list)
+
+
+class CarrinhoColaborativoEntrar(BaseModel):
+    apelido: str = Field(min_length=2, max_length=80)
+
+
+class CarrinhoColaborativoAcao(BaseModel):
+    participante_token: str = Field(min_length=20, max_length=200)
+
+
+class ItemCarrinhoColaborativoNovo(BaseModel):
+    participante_token: str = Field(min_length=20, max_length=200)
+    produto_id: int
+    quantidade: int = Field(gt=0, le=99)
+    observacao: str | None = Field(default=None, max_length=500)
+
+
+class ItemCarrinhoColaborativoQuantidade(BaseModel):
+    participante_token: str = Field(min_length=20, max_length=200)
+    quantidade: int = Field(gt=0, le=99)
+
+
+class FinalizacaoCarrinhoColaborativo(BaseModel):
+    participante_token: str = Field(min_length=20, max_length=200)
+    cliente_id: int
+    tipo_entrega: Literal["Entrega", "Retirada"]
+    forma_pagamento: Literal["Pix", "Dinheiro"]
+    endereco_id: int | None = None
+
+
 class AtualizacaoStatusPedido(BaseModel):
     status: Literal[
         "Aguardando Confirmação",
@@ -190,6 +403,22 @@ class CancelamentoPedidoCliente(BaseModel):
     )
 
 
+class ChavesPush(BaseModel):
+    p256dh: str = Field(min_length=10)
+    auth: str = Field(min_length=5)
+
+
+class InscricaoPushNova(BaseModel):
+    cliente_id: int
+    endpoint: str = Field(min_length=20)
+    keys: ChavesPush
+
+
+class InscricaoPushRemocao(BaseModel):
+    cliente_id: int
+    endpoint: str = Field(min_length=20)
+
+
 class UsuarioEstabelecimentoCadastro(BaseModel):
     nome: str = Field(min_length=2, max_length=150)
     email: str = Field(min_length=5, max_length=190)
@@ -201,9 +430,460 @@ class UsuarioEstabelecimentoLogin(BaseModel):
     senha: str
 
 
+
+def hash_token_carrinho(token: str):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def gerar_token_carrinho():
+    return secrets.token_urlsafe(32)
+
+
+def validar_cliente_existente(cursor, cliente_id: int):
+    cursor.execute(
+        """
+        SELECT id, nome
+        FROM cliente
+        WHERE id = %s
+        """,
+        (cliente_id,),
+    )
+
+    cliente = cursor.fetchone()
+
+    if cliente is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Cliente não encontrado.",
+        )
+
+    return cliente
+
+
+def buscar_carrinho_por_token(
+    cursor,
+    sessao_token: str,
+    bloquear: bool = False,
+):
+    token_hash = hash_token_carrinho(sessao_token)
+    sufixo = " FOR UPDATE" if bloquear else ""
+
+    cursor.execute(
+        f"""
+        SELECT
+            carrinho.id,
+            carrinho.status,
+            carrinho.criador_cliente_id,
+            criador.nome AS criador_nome,
+            carrinho.pedido_id,
+            carrinho.criado_em,
+            carrinho.atualizado_em
+        FROM carrinho_colaborativo AS carrinho
+        INNER JOIN cliente AS criador
+            ON criador.id = carrinho.criador_cliente_id
+        WHERE (
+                carrinho.sessao_token_hash = %s
+                OR carrinho.sessao_token_publico = %s
+              )
+          AND carrinho.estabelecimento_id = 1
+        {sufixo}
+        """,
+        (token_hash, sessao_token),
+    )
+
+    carrinho = cursor.fetchone()
+
+    if carrinho is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Sessão colaborativa não encontrada.",
+        )
+
+    return carrinho
+
+
+def buscar_participante_por_token(
+    cursor,
+    carrinho_id: int,
+    participante_token: str,
+):
+    token_hash = hash_token_carrinho(participante_token)
+
+    cursor.execute(
+        """
+        SELECT
+            participante.id,
+            participante.cliente_id,
+            participante.apelido,
+            participante.eh_criador,
+            participante.status,
+            participante.entrou_em,
+            participante.concluido_em
+        FROM carrinho_colaborativo_participante AS participante
+        WHERE participante.carrinho_id = %s
+          AND (
+                participante.participante_token_hash = %s
+                OR EXISTS (
+                    SELECT 1
+                    FROM carrinho_colaborativo_participante_acesso AS acesso
+                    WHERE acesso.participante_id = participante.id
+                      AND acesso.participante_token_hash = %s
+                )
+              )
+        """,
+        (
+            carrinho_id,
+            token_hash,
+            token_hash,
+        ),
+    )
+
+    participante = cursor.fetchone()
+
+    if participante is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Sua participação nesta sessão não é mais válida.",
+        )
+
+    return participante
+
+
+def obter_estado_carrinho_colaborativo(
+    cursor,
+    sessao_token: str,
+    participante_token: str,
+):
+    carrinho = buscar_carrinho_por_token(cursor, sessao_token)
+    participante_atual = buscar_participante_por_token(
+        cursor,
+        carrinho["id"],
+        participante_token,
+    )
+
+    cursor.execute(
+        """
+        SELECT
+            id,
+            apelido,
+            eh_criador,
+            status,
+            entrou_em,
+            concluido_em
+        FROM carrinho_colaborativo_participante
+        WHERE carrinho_id = %s
+        ORDER BY eh_criador DESC, entrou_em ASC, id ASC
+        """,
+        (carrinho["id"],),
+    )
+
+    participantes = cursor.fetchall()
+
+    cursor.execute(
+        """
+        SELECT
+            item.id,
+            item.participante_id,
+            participante.apelido AS participante_apelido,
+            participante.eh_criador AS participante_eh_criador,
+            item.produto_id,
+            produto.nome AS produto_nome,
+            produto.descricao AS produto_descricao,
+            produto.imagem_url,
+            item.quantidade,
+            item.observacao,
+            CAST(item.preco_unitario AS DOUBLE) AS preco_unitario,
+            CAST(item.quantidade * item.preco_unitario AS DOUBLE) AS subtotal
+        FROM carrinho_colaborativo_item AS item
+        INNER JOIN carrinho_colaborativo_participante AS participante
+            ON participante.id = item.participante_id
+        INNER JOIN produto
+            ON produto.id = item.produto_id
+        WHERE item.carrinho_id = %s
+        ORDER BY participante.entrou_em ASC, item.id ASC
+        """,
+        (carrinho["id"],),
+    )
+
+    itens = cursor.fetchall()
+
+    participante_atual["eh_criador"] = bool(
+        participante_atual["eh_criador"]
+    )
+
+    for participante in participantes:
+        participante["eh_criador"] = bool(participante["eh_criador"])
+
+    for item in itens:
+        item["participante_eh_criador"] = bool(
+            item["participante_eh_criador"]
+        )
+
+    total = sum(float(item["subtotal"]) for item in itens)
+    total_participantes = len(participantes)
+    concluidos = sum(
+        1
+        for participante in participantes
+        if participante["status"] == "Concluido"
+    )
+
+    return {
+        "id": carrinho["id"],
+        "status": carrinho["status"],
+        "criador_nome": carrinho["criador_nome"],
+        "pedido_id": carrinho["pedido_id"],
+        "criado_em": carrinho["criado_em"],
+        "atualizado_em": carrinho["atualizado_em"],
+        "eh_criador": bool(participante_atual["eh_criador"]),
+        "participante_atual": participante_atual,
+        "participantes": participantes,
+        "itens": itens,
+        "total": total,
+        "concluidos": concluidos,
+        "total_participantes": total_participantes,
+        "todos_concluidos": (
+            total_participantes > 0
+            and concluidos == total_participantes
+        ),
+    }
+
+
+def validar_participante_pode_editar(carrinho, participante):
+    if carrinho["status"] != "Aberto":
+        raise HTTPException(
+            status_code=400,
+            detail="A sessão não aceita mais alterações.",
+        )
+
+    if participante["status"] != "Escolhendo":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Você já concluiu sua participação e seus itens "
+                "estão bloqueados."
+            ),
+        )
+
+
+def inserir_item_colaborativo(
+    cursor,
+    carrinho_id: int,
+    participante_id: int,
+    produto_id: int,
+    quantidade: int,
+    observacao: str | None,
+):
+    cursor.execute(
+        """
+        SELECT id, preco
+        FROM produto
+        WHERE id = %s
+          AND ativo = TRUE
+        """,
+        (produto_id,),
+    )
+
+    produto = cursor.fetchone()
+
+    if produto is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Produto não encontrado ou indisponível.",
+        )
+
+    observacao_normalizada = (
+        observacao.strip()
+        if observacao and observacao.strip()
+        else None
+    )
+
+    cursor.execute(
+        """
+        SELECT id
+        FROM carrinho_colaborativo_item
+        WHERE carrinho_id = %s
+          AND participante_id = %s
+          AND produto_id = %s
+          AND (
+                (observacao IS NULL AND %s IS NULL)
+                OR observacao = %s
+              )
+        """,
+        (
+            carrinho_id,
+            participante_id,
+            produto_id,
+            observacao_normalizada,
+            observacao_normalizada,
+        ),
+    )
+
+    existente = cursor.fetchone()
+
+    if existente:
+        cursor.execute(
+            """
+            UPDATE carrinho_colaborativo_item
+            SET
+                quantidade = quantidade + %s,
+                preco_unitario = %s
+            WHERE id = %s
+            """,
+            (
+                quantidade,
+                produto["preco"],
+                existente["id"],
+            ),
+        )
+    else:
+        cursor.execute(
+            """
+            INSERT INTO carrinho_colaborativo_item (
+                carrinho_id,
+                participante_id,
+                produto_id,
+                quantidade,
+                observacao,
+                preco_unitario
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                carrinho_id,
+                participante_id,
+                produto_id,
+                quantidade,
+                observacao_normalizada,
+                produto["preco"],
+            ),
+        )
+
+
+def tocar_carrinho_colaborativo(cursor, carrinho_id: int):
+    cursor.execute(
+        """
+        UPDATE carrinho_colaborativo
+        SET atualizado_em = CURRENT_TIMESTAMP
+        WHERE id = %s
+        """,
+        (carrinho_id,),
+    )
+
+
 @app.get("/api/health")
 def verificar_api():
     return {"status": "ok"}
+
+
+@app.get("/api/notificacoes/chave-publica")
+def obter_chave_publica_push():
+    if not VAPID_PUBLIC_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Web Push ainda não foi configurado no servidor.",
+        )
+
+    return {"public_key": VAPID_PUBLIC_KEY}
+
+
+@app.post("/api/notificacoes/inscricoes", status_code=201)
+def salvar_inscricao_push(dados: InscricaoPushNova):
+    endpoint_hash = hashlib.sha256(
+        dados.endpoint.encode("utf-8")
+    ).hexdigest()
+
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        cursor.execute(
+            """
+            SELECT id
+            FROM cliente
+            WHERE id = %s
+            """,
+            (dados.cliente_id,),
+        )
+
+        if cursor.fetchone() is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Cliente não encontrado",
+            )
+
+        cursor.execute(
+            """
+            INSERT INTO push_subscription (
+                cliente_id,
+                endpoint_hash,
+                endpoint,
+                p256dh,
+                auth,
+                ativo
+            )
+            VALUES (%s, %s, %s, %s, %s, TRUE)
+            ON DUPLICATE KEY UPDATE
+                cliente_id = VALUES(cliente_id),
+                endpoint = VALUES(endpoint),
+                p256dh = VALUES(p256dh),
+                auth = VALUES(auth),
+                ativo = TRUE,
+                atualizado_em = CURRENT_TIMESTAMP
+            """,
+            (
+                dados.cliente_id,
+                endpoint_hash,
+                dados.endpoint,
+                dados.keys.p256dh,
+                dados.keys.auth,
+            ),
+        )
+
+        conexao.commit()
+        return {"ok": True}
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/notificacoes/inscricoes/remover")
+def remover_inscricao_push(dados: InscricaoPushRemocao):
+    endpoint_hash = hashlib.sha256(
+        dados.endpoint.encode("utf-8")
+    ).hexdigest()
+
+    conexao = conectar_banco()
+    cursor = conexao.cursor()
+
+    try:
+        cursor.execute(
+            """
+            UPDATE push_subscription
+            SET ativo = FALSE
+            WHERE cliente_id = %s
+              AND endpoint_hash = %s
+            """,
+            (
+                dados.cliente_id,
+                endpoint_hash,
+            ),
+        )
+
+        conexao.commit()
+        return {"ok": True}
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
 
 
 @app.websocket("/ws/pedidos")
@@ -216,6 +896,1221 @@ async def websocket_pedidos(websocket: WebSocket):
 
     except WebSocketDisconnect:
         gerenciador_pedidos.desconectar(websocket)
+
+
+
+@app.post("/api/carrinhos-colaborativos", status_code=201)
+async def criar_carrinho_colaborativo(
+    dados: CarrinhoColaborativoCriar,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        cliente = validar_cliente_existente(cursor, dados.cliente_id)
+        sessao_token = gerar_token_carrinho()
+        participante_token = gerar_token_carrinho()
+
+        cursor.execute(
+            """
+            INSERT INTO carrinho_colaborativo (
+                estabelecimento_id,
+                sessao_token_hash,
+                sessao_token_publico,
+                criador_cliente_id,
+                status
+            )
+            VALUES (1, %s, %s, %s, 'Aberto')
+            """,
+            (
+                hash_token_carrinho(sessao_token),
+                sessao_token,
+                dados.cliente_id,
+            ),
+        )
+
+        carrinho_id = cursor.lastrowid
+
+        cursor.execute(
+            """
+            INSERT INTO carrinho_colaborativo_participante (
+                carrinho_id,
+                cliente_id,
+                apelido,
+                participante_token_hash,
+                eh_criador,
+                status
+            )
+            VALUES (%s, %s, %s, %s, TRUE, 'Escolhendo')
+            """,
+            (
+                carrinho_id,
+                dados.cliente_id,
+                cliente["nome"],
+                hash_token_carrinho(participante_token),
+            ),
+        )
+
+        participante_id = cursor.lastrowid
+
+        for item in dados.itens:
+            inserir_item_colaborativo(
+                cursor,
+                carrinho_id,
+                participante_id,
+                item.produto_id,
+                item.quantidade,
+                item.observacao,
+            )
+
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho_id,
+                "acao": "criado",
+            }
+        )
+
+        return {
+            **estado,
+            "sessao_token": sessao_token,
+            "participante_token": participante_token,
+        }
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.get("/api/clientes/{cliente_id}/carrinho-colaborativo-ativo")
+def recuperar_carrinho_colaborativo_criador(cliente_id: int):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        validar_cliente_existente(cursor, cliente_id)
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                sessao_token_publico
+            FROM carrinho_colaborativo
+            WHERE criador_cliente_id = %s
+              AND estabelecimento_id = 1
+              AND status IN ('Aberto', 'Finalizando')
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (cliente_id,),
+        )
+        carrinho = cursor.fetchone()
+
+        if carrinho is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Nenhuma sessão colaborativa ativa foi encontrada.",
+            )
+
+        sessao_token = carrinho["sessao_token_publico"]
+
+        if not sessao_token:
+            sessao_token = gerar_token_carrinho()
+            cursor.execute(
+                """
+                UPDATE carrinho_colaborativo
+                SET sessao_token_publico = %s
+                WHERE id = %s
+                """,
+                (sessao_token, carrinho["id"]),
+            )
+
+        cursor.execute(
+            """
+            SELECT id
+            FROM carrinho_colaborativo_participante
+            WHERE carrinho_id = %s
+              AND cliente_id = %s
+              AND eh_criador = TRUE
+            LIMIT 1
+            """,
+            (carrinho["id"], cliente_id),
+        )
+        participante = cursor.fetchone()
+
+        if participante is None:
+            raise HTTPException(
+                status_code=404,
+                detail="O criador desta sessão não foi encontrado.",
+            )
+
+        participante_token = gerar_token_carrinho()
+
+        cursor.execute(
+            """
+            INSERT INTO carrinho_colaborativo_participante_acesso (
+                participante_id,
+                participante_token_hash
+            )
+            VALUES (%s, %s)
+            """,
+            (
+                participante["id"],
+                hash_token_carrinho(participante_token),
+            ),
+        )
+
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            participante_token,
+        )
+
+        return {
+            **estado,
+            "sessao_token": sessao_token,
+            "participante_token": participante_token,
+        }
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.get("/api/carrinhos-colaborativos/sessoes/{sessao_token}")
+def consultar_convite_carrinho_colaborativo(sessao_token: str):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(cursor, sessao_token)
+
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS total
+            FROM carrinho_colaborativo_participante
+            WHERE carrinho_id = %s
+            """,
+            (carrinho["id"],),
+        )
+
+        total = cursor.fetchone()["total"]
+
+        return {
+            "id": carrinho["id"],
+            "status": carrinho["status"],
+            "criador_nome": carrinho["criador_nome"],
+            "total_participantes": total,
+            "disponivel_para_entrada": carrinho["status"] == "Aberto",
+        }
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/entrar", status_code=201)
+async def entrar_carrinho_colaborativo(
+    sessao_token: str,
+    dados: CarrinhoColaborativoEntrar,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+
+        if carrinho["status"] != "Aberto":
+            raise HTTPException(
+                status_code=400,
+                detail="Esta sessão não aceita mais participantes.",
+            )
+
+        apelido = dados.apelido.strip()
+        participante_token = gerar_token_carrinho()
+
+        cursor.execute(
+            """
+            SELECT id
+            FROM carrinho_colaborativo_participante
+            WHERE carrinho_id = %s
+              AND LOWER(apelido) = LOWER(%s)
+            """,
+            (
+                carrinho["id"],
+                apelido,
+            ),
+        )
+
+        if cursor.fetchone() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Esse apelido já está sendo usado nesta sessão.",
+            )
+
+        cursor.execute(
+            """
+            INSERT INTO carrinho_colaborativo_participante (
+                carrinho_id,
+                cliente_id,
+                apelido,
+                participante_token_hash,
+                eh_criador,
+                status
+            )
+            VALUES (%s, NULL, %s, %s, FALSE, 'Escolhendo')
+            """,
+            (
+                carrinho["id"],
+                apelido,
+                hash_token_carrinho(participante_token),
+            ),
+        )
+
+        tocar_carrinho_colaborativo(cursor, carrinho["id"])
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "participante_entrou",
+            }
+        )
+
+        return {
+            **estado,
+            "sessao_token": sessao_token,
+            "participante_token": participante_token,
+        }
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.get("/api/carrinhos-colaborativos/sessoes/{sessao_token}/estado")
+def consultar_estado_carrinho_colaborativo(
+    sessao_token: str,
+    participante_token: str,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        return obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            participante_token,
+        )
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/itens", status_code=201)
+async def adicionar_item_carrinho_colaborativo(
+    sessao_token: str,
+    dados: ItemCarrinhoColaborativoNovo,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(cursor, sessao_token)
+        participante = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+        validar_participante_pode_editar(carrinho, participante)
+
+        inserir_item_colaborativo(
+            cursor,
+            carrinho["id"],
+            participante["id"],
+            dados.produto_id,
+            dados.quantidade,
+            dados.observacao,
+        )
+
+        tocar_carrinho_colaborativo(cursor, carrinho["id"])
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            dados.participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "item_adicionado",
+                "participante_id": participante["id"],
+            }
+        )
+
+        return estado
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.patch("/api/carrinhos-colaborativos/sessoes/{sessao_token}/itens/{item_id}")
+async def alterar_item_carrinho_colaborativo(
+    sessao_token: str,
+    item_id: int,
+    dados: ItemCarrinhoColaborativoQuantidade,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(cursor, sessao_token)
+        participante = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+        validar_participante_pode_editar(carrinho, participante)
+
+        cursor.execute(
+            """
+            SELECT id, participante_id
+            FROM carrinho_colaborativo_item
+            WHERE id = %s
+              AND carrinho_id = %s
+            """,
+            (
+                item_id,
+                carrinho["id"],
+            ),
+        )
+
+        item = cursor.fetchone()
+
+        if item is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Item não encontrado.",
+            )
+
+        if item["participante_id"] != participante["id"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Você só pode alterar os seus próprios itens.",
+            )
+
+        cursor.execute(
+            """
+            UPDATE carrinho_colaborativo_item
+            SET quantidade = %s
+            WHERE id = %s
+            """,
+            (
+                dados.quantidade,
+                item_id,
+            ),
+        )
+
+        tocar_carrinho_colaborativo(cursor, carrinho["id"])
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            dados.participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "item_alterado",
+                "participante_id": participante["id"],
+            }
+        )
+
+        return estado
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.delete("/api/carrinhos-colaborativos/sessoes/{sessao_token}/itens/{item_id}")
+async def remover_item_carrinho_colaborativo(
+    sessao_token: str,
+    item_id: int,
+    participante_token: str,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(cursor, sessao_token)
+        participante = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            participante_token,
+        )
+        validar_participante_pode_editar(carrinho, participante)
+
+        cursor.execute(
+            """
+            SELECT id, participante_id
+            FROM carrinho_colaborativo_item
+            WHERE id = %s
+              AND carrinho_id = %s
+            """,
+            (
+                item_id,
+                carrinho["id"],
+            ),
+        )
+
+        item = cursor.fetchone()
+
+        if item is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Item não encontrado.",
+            )
+
+        if item["participante_id"] != participante["id"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Você só pode remover os seus próprios itens.",
+            )
+
+        cursor.execute(
+            """
+            DELETE FROM carrinho_colaborativo_item
+            WHERE id = %s
+            """,
+            (item_id,),
+        )
+
+        tocar_carrinho_colaborativo(cursor, carrinho["id"])
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "item_removido",
+                "participante_id": participante["id"],
+            }
+        )
+
+        return estado
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/concluir")
+async def concluir_participacao_carrinho_colaborativo(
+    sessao_token: str,
+    dados: CarrinhoColaborativoAcao,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+        participante = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+
+        if carrinho["status"] != "Aberto":
+            raise HTTPException(
+                status_code=400,
+                detail="A sessão não aceita mais conclusões.",
+            )
+
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS total_itens
+            FROM carrinho_colaborativo_item
+            WHERE carrinho_id = %s
+              AND participante_id = %s
+            """,
+            (
+                carrinho["id"],
+                participante["id"],
+            ),
+        )
+
+        if int(cursor.fetchone()["total_itens"] or 0) == 0:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Adicione pelo menos um produto antes de concluir "
+                    "sua participação."
+                ),
+            )
+
+        if participante["status"] == "Escolhendo":
+            cursor.execute(
+                """
+                UPDATE carrinho_colaborativo_participante
+                SET
+                    status = 'Concluido',
+                    concluido_em = CURRENT_TIMESTAMP
+                WHERE id = %s
+                """,
+                (participante["id"],),
+            )
+            tocar_carrinho_colaborativo(cursor, carrinho["id"])
+            conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            dados.participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "participante_concluiu",
+                "participante_id": participante["id"],
+            }
+        )
+
+        return estado
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/sair")
+async def sair_carrinho_colaborativo(
+    sessao_token: str,
+    dados: CarrinhoColaborativoAcao,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+        participante = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+
+        if participante["eh_criador"]:
+            raise HTTPException(
+                status_code=400,
+                detail="O criador deve encerrar a sessão, não sair dela.",
+            )
+
+        if carrinho["status"] != "Aberto":
+            raise HTTPException(
+                status_code=400,
+                detail="Não é possível sair depois que a finalização começou.",
+            )
+
+        if participante["status"] == "Concluido":
+            raise HTTPException(
+                status_code=400,
+                detail="Sua participação já foi concluída e está bloqueada.",
+            )
+
+        cursor.execute(
+            """
+            DELETE FROM carrinho_colaborativo_participante
+            WHERE id = %s
+            """,
+            (participante["id"],),
+        )
+        tocar_carrinho_colaborativo(cursor, carrinho["id"])
+        conexao.commit()
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "participante_saiu",
+            }
+        )
+
+        return {"ok": True}
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.delete("/api/carrinhos-colaborativos/sessoes/{sessao_token}/participantes/{participante_id}")
+async def remover_participante_carrinho_colaborativo(
+    sessao_token: str,
+    participante_id: int,
+    participante_token: str,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+        criador = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            participante_token,
+        )
+
+        if not criador["eh_criador"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Somente o criador pode remover participantes.",
+            )
+
+        if carrinho["status"] != "Aberto":
+            raise HTTPException(
+                status_code=400,
+                detail="A lista de participantes já foi congelada.",
+            )
+
+        cursor.execute(
+            """
+            SELECT id, eh_criador, apelido
+            FROM carrinho_colaborativo_participante
+            WHERE id = %s
+              AND carrinho_id = %s
+            """,
+            (
+                participante_id,
+                carrinho["id"],
+            ),
+        )
+        alvo = cursor.fetchone()
+
+        if alvo is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Participante não encontrado.",
+            )
+
+        if alvo["eh_criador"]:
+            raise HTTPException(
+                status_code=400,
+                detail="O criador não pode remover a si próprio.",
+            )
+
+        cursor.execute(
+            """
+            DELETE FROM carrinho_colaborativo_participante
+            WHERE id = %s
+            """,
+            (participante_id,),
+        )
+        tocar_carrinho_colaborativo(cursor, carrinho["id"])
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "participante_removido",
+                "participante_id": participante_id,
+            }
+        )
+
+        return estado
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/encerrar")
+async def encerrar_carrinho_colaborativo(
+    sessao_token: str,
+    dados: CarrinhoColaborativoAcao,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+        criador = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+
+        if not criador["eh_criador"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Somente o criador pode encerrar a sessão.",
+            )
+
+        if carrinho["status"] != "Aberto":
+            raise HTTPException(
+                status_code=400,
+                detail="Esta sessão não está mais aberta.",
+            )
+
+        cursor.execute(
+            """
+            UPDATE carrinho_colaborativo
+            SET
+                status = 'Encerrado',
+                atualizado_em = CURRENT_TIMESTAMP
+            WHERE id = %s
+            """,
+            (carrinho["id"],),
+        )
+        conexao.commit()
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "encerrado",
+                "status": "Encerrado",
+            }
+        )
+
+        return {"ok": True, "status": "Encerrado"}
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/iniciar-finalizacao")
+async def iniciar_finalizacao_carrinho_colaborativo(
+    sessao_token: str,
+    dados: CarrinhoColaborativoAcao,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+        criador = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+
+        if not criador["eh_criador"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Somente o criador pode iniciar a finalização.",
+            )
+
+        if carrinho["status"] != "Aberto":
+            raise HTTPException(
+                status_code=400,
+                detail="A sessão não está disponível para iniciar a finalização.",
+            )
+
+        cursor.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                SUM(status = 'Concluido') AS concluidos
+            FROM carrinho_colaborativo_participante
+            WHERE carrinho_id = %s
+            """,
+            (carrinho["id"],),
+        )
+        contagem = cursor.fetchone()
+        total = int(contagem["total"] or 0)
+        concluidos = int(contagem["concluidos"] or 0)
+
+        if total < 2:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "O pedido colaborativo precisa ter pelo menos "
+                    "2 participantes para prosseguir."
+                ),
+            )
+
+        if total == 0 or concluidos != total:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Todos os participantes precisam concluir suas escolhas "
+                    "antes do checkout."
+                ),
+            )
+
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS total_itens
+            FROM carrinho_colaborativo_item
+            WHERE carrinho_id = %s
+            """,
+            (carrinho["id"],),
+        )
+
+        if int(cursor.fetchone()["total_itens"] or 0) == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="O pedido colaborativo não possui itens.",
+            )
+
+        cursor.execute(
+            """
+            UPDATE carrinho_colaborativo
+            SET
+                status = 'Finalizando',
+                atualizado_em = CURRENT_TIMESTAMP
+            WHERE id = %s
+            """,
+            (carrinho["id"],),
+        )
+        conexao.commit()
+
+        estado = obter_estado_carrinho_colaborativo(
+            cursor,
+            sessao_token,
+            dados.participante_token,
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "finalizacao_iniciada",
+                "status": "Finalizando",
+            }
+        )
+
+        return estado
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/finalizar", status_code=201)
+async def finalizar_carrinho_colaborativo(
+    sessao_token: str,
+    dados: FinalizacaoCarrinhoColaborativo,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    try:
+        carrinho = buscar_carrinho_por_token(
+            cursor,
+            sessao_token,
+            bloquear=True,
+        )
+        criador = buscar_participante_por_token(
+            cursor,
+            carrinho["id"],
+            dados.participante_token,
+        )
+
+        if not criador["eh_criador"]:
+            raise HTTPException(
+                status_code=403,
+                detail="Somente o criador pode finalizar o pedido colaborativo.",
+            )
+
+        if carrinho["criador_cliente_id"] != dados.cliente_id:
+            raise HTTPException(
+                status_code=403,
+                detail="O responsável informado não corresponde ao criador.",
+            )
+
+        if carrinho["status"] == "Finalizado" or carrinho["pedido_id"]:
+            raise HTTPException(
+                status_code=409,
+                detail="Esta sessão já gerou um pedido.",
+            )
+
+        if carrinho["status"] != "Finalizando":
+            raise HTTPException(
+                status_code=400,
+                detail="Inicie a etapa de finalização antes de enviar o pedido.",
+            )
+
+        endereco = None
+
+        if dados.tipo_entrega == "Entrega":
+            if dados.endereco_id is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Selecione um endereço de entrega.",
+                )
+
+            cursor.execute(
+                """
+                SELECT
+                    endereco.id,
+                    endereco.logradouro,
+                    endereco.numero,
+                    endereco.complemento,
+                    endereco.bairro,
+                    endereco.cidade,
+                    endereco.referencia
+                FROM endereco_cliente AS endereco
+                WHERE endereco.id = %s
+                  AND endereco.cliente_id = %s
+                """,
+                (
+                    dados.endereco_id,
+                    dados.cliente_id,
+                ),
+            )
+            endereco = cursor.fetchone()
+
+            if endereco is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Selecione um endereço válido do criador da sessão.",
+                )
+
+        cursor.execute(
+            """
+            SELECT
+                item.produto_id,
+                item.quantidade,
+                item.observacao,
+                item.preco_unitario,
+                participante.apelido AS participante_apelido
+            FROM carrinho_colaborativo_item AS item
+            INNER JOIN carrinho_colaborativo_participante AS participante
+                ON participante.id = item.participante_id
+            WHERE item.carrinho_id = %s
+            ORDER BY participante.entrou_em ASC, item.id ASC
+            """,
+            (carrinho["id"],),
+        )
+        itens = cursor.fetchall()
+
+        if not itens:
+            raise HTTPException(
+                status_code=400,
+                detail="O pedido colaborativo não possui itens.",
+            )
+
+        total = sum(
+            item["preco_unitario"] * item["quantidade"]
+            for item in itens
+        )
+
+        cursor.execute(
+            """
+            INSERT INTO pedido (
+                estabelecimento_id,
+                cliente_id,
+                status,
+                tipo_entrega,
+                forma_pagamento,
+                total,
+                endereco_logradouro,
+                endereco_numero,
+                endereco_complemento,
+                endereco_bairro,
+                endereco_cidade,
+                endereco_referencia
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                1,
+                dados.cliente_id,
+                "Aguardando Confirmação",
+                dados.tipo_entrega,
+                dados.forma_pagamento,
+                total,
+                endereco["logradouro"] if endereco else None,
+                endereco["numero"] if endereco else None,
+                endereco["complemento"] if endereco else None,
+                endereco["bairro"] if endereco else None,
+                endereco["cidade"] if endereco else None,
+                endereco["referencia"] if endereco else None,
+            ),
+        )
+        pedido_id = cursor.lastrowid
+
+        for item in itens:
+            cursor.execute(
+                """
+                INSERT INTO item_pedido (
+                    pedido_id,
+                    produto_id,
+                    quantidade,
+                    preco_unitario,
+                    observacao,
+                    participante_apelido
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    pedido_id,
+                    item["produto_id"],
+                    item["quantidade"],
+                    item["preco_unitario"],
+                    item["observacao"],
+                    item["participante_apelido"],
+                ),
+            )
+
+        cursor.execute(
+            """
+            UPDATE carrinho_colaborativo
+            SET
+                status = 'Finalizado',
+                pedido_id = %s,
+                atualizado_em = CURRENT_TIMESTAMP
+            WHERE id = %s
+            """,
+            (
+                pedido_id,
+                carrinho["id"],
+            ),
+        )
+        conexao.commit()
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "novo_pedido",
+                "pedido_id": pedido_id,
+            }
+        )
+
+        await gerenciador_pedidos.transmitir(
+            {
+                "tipo": "carrinho_colaborativo_atualizado",
+                "carrinho_id": carrinho["id"],
+                "acao": "finalizado",
+                "status": "Finalizado",
+                "pedido_id": pedido_id,
+            }
+        )
+
+        return {
+            "id": pedido_id,
+            "status": "Aguardando Confirmação",
+            "tipo_entrega": dados.tipo_entrega,
+            "forma_pagamento": dados.forma_pagamento,
+            "total": float(total),
+            "motivo_status": None,
+        }
+
+    except Exception:
+        conexao.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        conexao.close()
 
 
 @app.get("/api/produtos")
@@ -484,6 +2379,7 @@ async def criar_pedido(pedido: PedidoNovo):
             "tipo_entrega": pedido.tipo_entrega,
             "forma_pagamento": pedido.forma_pagamento,
             "total": float(total),
+            "motivo_status": None,
         }
 
     except Exception:
@@ -509,6 +2405,12 @@ def listar_pedidos():
             pedido.forma_pagamento,
             pedido.motivo_status,
             CAST(pedido.total AS DOUBLE) AS total,
+            EXISTS(
+                SELECT 1
+                FROM item_pedido AS item_colaborativo
+                WHERE item_colaborativo.pedido_id = pedido.id
+                  AND item_colaborativo.participante_apelido IS NOT NULL
+            ) AS colaborativo,
             pedido.criado_em,
             COALESCE(
                 (
@@ -542,6 +2444,10 @@ def listar_pedidos():
 
     pedidos = cursor.fetchall()
 
+    for pedido in pedidos:
+        if "colaborativo" in pedido:
+            pedido["colaborativo"] = bool(pedido["colaborativo"])
+
     cursor.close()
     conexao.close()
 
@@ -561,6 +2467,7 @@ async def atualizar_status_pedido(
             """
             SELECT
                 id,
+                cliente_id,
                 status,
                 tipo_entrega
             FROM pedido
@@ -688,6 +2595,15 @@ async def atualizar_status_pedido(
                 "motivo": motivo,
                 "origem": "estabelecimento",
             }
+        )
+
+        await asyncio.to_thread(
+            enviar_push_cliente,
+            pedido["cliente_id"],
+            pedido_id,
+            novo_status,
+            tipo_entrega,
+            motivo,
         )
 
         return {
@@ -846,6 +2762,7 @@ def listar_itens_pedido(pedido_id: int):
             produto.nome,
             item_pedido.quantidade,
             item_pedido.observacao,
+            item_pedido.participante_apelido,
             CAST(item_pedido.preco_unitario AS DOUBLE) AS preco_unitario,
             CAST(
                 item_pedido.quantidade * item_pedido.preco_unitario
@@ -1175,6 +3092,47 @@ def listar_enderecos_cliente(cliente_id: int):
     conexao.close()
 
     return enderecos
+
+
+@app.get("/api/clientes/{cliente_id}/pedidos/{pedido_id}/acompanhamento")
+def acompanhar_pedido_cliente(
+    cliente_id: int,
+    pedido_id: int,
+):
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+
+    cursor.execute(
+        """
+        SELECT
+            id,
+            status,
+            tipo_entrega,
+            forma_pagamento,
+            motivo_status,
+            CAST(total AS DOUBLE) AS total
+        FROM pedido
+        WHERE id = %s
+          AND cliente_id = %s
+        """,
+        (
+            pedido_id,
+            cliente_id,
+        ),
+    )
+
+    pedido = cursor.fetchone()
+
+    cursor.close()
+    conexao.close()
+
+    if pedido is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Pedido não encontrado para este cliente.",
+        )
+
+    return pedido
 
 
 @app.post("/api/estabelecimento/cadastro", status_code=201)

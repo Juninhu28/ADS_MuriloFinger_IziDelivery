@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+
 import { useRouter, useSearchParams } from "next/navigation";
+
 import { useEstabelecimentoRealtime } from "../EstabelecimentoRealtime";
 
 type VisaoPedidos = "nao-vistos" | "andamento" | "historico";
@@ -10,64 +12,106 @@ type OrdenacaoPedidos = "numero" | "recentes";
 
 type Pedido = {
   id: number;
+
   cliente: string;
+
+  colaborativo: boolean;
+
   status: string;
+
   total: number;
+
   criado_em: string;
+
   atualizado_em: string;
+
   finalizado_em: string | null;
+
   tipo_entrega: "Entrega" | "Retirada";
+
   forma_pagamento: "Pix" | "Dinheiro" | null;
+
   motivo_status: string | null;
+
   endereco_logradouro: string | null;
+
   endereco_numero: string | null;
+
   endereco_complemento: string | null;
+
   endereco_bairro: string | null;
+
   endereco_cidade: string | null;
+
   endereco_referencia: string | null;
 };
 
 type ItemPedido = {
   id: number;
+
   produto_id: number;
+
   nome: string;
+
   quantidade: number;
+
   preco_unitario: number;
+
   subtotal: number;
+
   observacao: string | null;
+  participante_apelido: string | null;
 };
 
 type AcaoMotivo = {
   tipo: "recusar" | "cancelar";
+
   pedidoId: number;
 } | null;
 
 type FeedbackAcao = {
   titulo: string;
+
   descricao: string;
+
   tipo: "sucesso" | "negativo" | "erro";
 } | null;
 
 export default function PedidosEstabelecimento() {
   const router = useRouter();
+
   const searchParams = useSearchParams();
 
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
+
   const [carregando, setCarregando] = useState(true);
+
   const [erro, setErro] = useState("");
+
   const [pedidoAberto, setPedidoAberto] = useState<number | null>(null);
+
   const [itensPorPedido, setItensPorPedido] = useState<
     Record<number, ItemPedido[]>
   >({});
+
   const [carregandoItens, setCarregandoItens] = useState<number | null>(null);
+
   const [visao, setVisao] = useState<VisaoPedidos>("andamento");
+
   const [filtroStatus, setFiltroStatus] = useState("Todos");
+
   const [ordenacao, setOrdenacao] = useState<OrdenacaoPedidos>("numero");
+
   const [pedidosAnimando, setPedidosAnimando] = useState<number[]>([]);
+
   const [acaoMotivo, setAcaoMotivo] = useState<AcaoMotivo>(null);
+
   const [motivoAcao, setMotivoAcao] = useState("");
+
   const [erroModal, setErroModal] = useState("");
+
   const [enviandoAcao, setEnviandoAcao] = useState(false);
+
   const [feedbackAcao, setFeedbackAcao] = useState<FeedbackAcao>(null);
 
   const timerFeedback = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -76,15 +120,21 @@ export default function PedidosEstabelecimento() {
 
   const {
     quantidadePendentes,
+
     ultimoPedidoId,
+
     versaoPedidos,
+
     ocultarToast,
+
     limparUltimoPedido,
   } = useEstabelecimentoRealtime();
 
   function mostrarFeedback(
     titulo: string,
+
     descricao: string,
+
     tipo: "sucesso" | "negativo" | "erro" = "sucesso",
   ) {
     if (timerFeedback.current) {
@@ -93,7 +143,9 @@ export default function PedidosEstabelecimento() {
 
     setFeedbackAcao({
       titulo,
+
       descricao,
+
       tipo,
     });
 
@@ -113,9 +165,11 @@ export default function PedidosEstabelecimento() {
       }
 
       const dados = await resposta.json();
+
       setPedidos(dados);
     } catch (erro) {
       console.error(erro);
+
       setErro("Não foi possível carregar os pedidos.");
     } finally {
       setCarregando(false);
@@ -124,7 +178,9 @@ export default function PedidosEstabelecimento() {
 
   async function atualizarStatus(
     pedidoId: number,
+
     status: string,
+
     motivo?: string,
   ) {
     try {
@@ -132,13 +188,17 @@ export default function PedidosEstabelecimento() {
 
       const resposta = await fetch(
         `http://127.0.0.1:8000/api/pedidos/${pedidoId}/status`,
+
         {
           method: "PATCH",
+
           headers: {
             "Content-Type": "application/json",
           },
+
           body: JSON.stringify({
             status,
+
             motivo: motivo || null,
           }),
         },
@@ -153,6 +213,7 @@ export default function PedidosEstabelecimento() {
           setErroModal(mensagem);
         } else {
           setErro(mensagem);
+
           mostrarFeedback(`Pedido #${pedidoId}`, mensagem, "erro");
         }
 
@@ -160,6 +221,7 @@ export default function PedidosEstabelecimento() {
       }
 
       await carregarPedidos();
+
       return true;
     } catch (erro) {
       console.error(erro);
@@ -170,6 +232,7 @@ export default function PedidosEstabelecimento() {
         setErroModal(mensagem);
       } else {
         setErro(mensagem);
+
         mostrarFeedback(`Pedido #${pedidoId}`, mensagem, "erro");
       }
 
@@ -183,6 +246,7 @@ export default function PedidosEstabelecimento() {
     if (sucesso) {
       mostrarFeedback(
         `Pedido #${pedidoId} confirmado`,
+
         "O pedido foi encaminhado para Em andamento.",
       );
     }
@@ -191,10 +255,12 @@ export default function PedidosEstabelecimento() {
   function abrirModalMotivo(tipo: "recusar" | "cancelar", pedidoId: number) {
     setAcaoMotivo({
       tipo,
+
       pedidoId,
     });
 
     setMotivoAcao("");
+
     setErroModal("");
   }
 
@@ -204,7 +270,9 @@ export default function PedidosEstabelecimento() {
     }
 
     setAcaoMotivo(null);
+
     setMotivoAcao("");
+
     setErroModal("");
   }
 
@@ -214,14 +282,17 @@ export default function PedidosEstabelecimento() {
     }
 
     const acaoAtual = acaoMotivo;
+
     const motivo = motivoAcao.trim();
 
     if (motivo.length < 5) {
       setErroModal("Informe um motivo com pelo menos 5 caracteres.");
+
       return;
     }
 
     setEnviandoAcao(true);
+
     setErroModal("");
 
     const status = acaoAtual.tipo === "recusar" ? "Recusado" : "Cancelado";
@@ -232,19 +303,25 @@ export default function PedidosEstabelecimento() {
 
     if (sucesso) {
       setAcaoMotivo(null);
+
       setMotivoAcao("");
+
       setErroModal("");
 
       if (acaoAtual.tipo === "recusar") {
         mostrarFeedback(
           `Pedido #${acaoAtual.pedidoId} recusado`,
+
           "A recusa e o respectivo motivo foram registrados no histórico.",
+
           "negativo",
         );
       } else {
         mostrarFeedback(
           `Pedido #${acaoAtual.pedidoId} cancelado`,
+
           "O cancelamento e o respectivo motivo foram registrados no histórico.",
+
           "negativo",
         );
       }
@@ -253,6 +330,7 @@ export default function PedidosEstabelecimento() {
 
   async function alterarStatusOperacional(
     pedidoId: number,
+
     novoStatus: string,
   ) {
     const sucesso = await atualizarStatus(pedidoId, novoStatus);
@@ -260,6 +338,7 @@ export default function PedidosEstabelecimento() {
     if (sucesso) {
       mostrarFeedback(
         `Pedido #${pedidoId} atualizado`,
+
         `Novo status: ${novoStatus}.`,
       );
     }
@@ -268,6 +347,7 @@ export default function PedidosEstabelecimento() {
   async function alternarItens(pedidoId: number) {
     if (pedidoAberto === pedidoId) {
       setPedidoAberto(null);
+
       return;
     }
 
@@ -289,6 +369,7 @@ export default function PedidosEstabelecimento() {
 
         setItensPorPedido((atuais) => ({
           ...atuais,
+
           [pedidoId]: itens,
         }));
       }
@@ -301,20 +382,28 @@ export default function PedidosEstabelecimento() {
     switch (status) {
       case "Aguardando Confirmação":
         return "bg-yellow-500 text-white";
+
       case "Confirmado":
         return "bg-blue-600 text-white";
+
       case "Em Preparação":
         return "bg-orange-500 text-white";
+
       case "Pronto":
         return "bg-purple-600 text-white";
+
       case "Saiu para Entrega":
         return "bg-cyan-600 text-white";
+
       case "Concluído":
         return "bg-green-600 text-white";
+
       case "Recusado":
         return "bg-red-600 text-white";
+
       case "Cancelado":
         return "bg-red-700 text-white";
+
       default:
         return "bg-gray-600 text-white";
     }
@@ -324,14 +413,18 @@ export default function PedidosEstabelecimento() {
     switch (pedido.status) {
       case "Confirmado":
         return "Em Preparação";
+
       case "Em Preparação":
         return "Pronto";
+
       case "Pronto":
         return pedido.tipo_entrega === "Entrega"
           ? "Saiu para Entrega"
           : "Concluído";
+
       case "Saiu para Entrega":
         return "Concluído";
+
       default:
         return null;
     }
@@ -340,8 +433,11 @@ export default function PedidosEstabelecimento() {
   function podeCancelarPedido(pedido: Pedido) {
     return [
       "Confirmado",
+
       "Em Preparação",
+
       "Pronto",
+
       "Saiu para Entrega",
     ].includes(pedido.status);
   }
@@ -358,10 +454,13 @@ export default function PedidosEstabelecimento() {
     switch (status) {
       case "Concluído":
         return "Concluído em";
+
       case "Recusado":
         return "Recusado em";
+
       case "Cancelado":
         return "Cancelado em";
+
       default:
         return "Finalizado em";
     }
@@ -385,8 +484,10 @@ export default function PedidosEstabelecimento() {
     if (elemento) {
       elemento.scrollIntoView({
         behavior: "smooth",
+
         block: "center",
       });
+
       return;
     }
 
@@ -399,17 +500,20 @@ export default function PedidosEstabelecimento() {
 
   function mudarVisao(novaVisao: VisaoPedidos) {
     setVisao(novaVisao);
+
     setFiltroStatus("Todos");
 
     if (novaVisao === "nao-vistos") {
       ocultarToast();
 
       router.replace("/estabelecimento/pedidos?aba=nao-vistos");
+
       return;
     }
 
     if (novaVisao === "historico") {
       router.replace("/estabelecimento/pedidos?aba=historico");
+
       return;
     }
 
@@ -437,14 +541,19 @@ export default function PedidosEstabelecimento() {
 
     if (aba === "nao-vistos") {
       setVisao("nao-vistos");
+
       setFiltroStatus("Todos");
+
       ocultarToast();
+
       return;
     }
 
     if (aba === "historico") {
       setVisao("historico");
+
       setFiltroStatus("Todos");
+
       return;
     }
 
@@ -458,6 +567,7 @@ export default function PedidosEstabelecimento() {
 
     if (visao === "nao-vistos") {
       ocultarToast();
+
       animarPedidos([ultimoPedidoId]);
 
       setTimeout(() => {
@@ -476,7 +586,9 @@ export default function PedidosEstabelecimento() {
     }
 
     const pendentes = pedidos
+
       .filter((pedido) => pedido.status === "Aguardando Confirmação")
+
       .map((pedido) => pedido.id);
 
     if (pendentes.length > 0) {
@@ -508,6 +620,7 @@ export default function PedidosEstabelecimento() {
   });
 
   const pedidosFiltrados = pedidosDaVisao
+
     .filter((pedido) => {
       if (filtroStatus === "Todos") {
         return true;
@@ -515,6 +628,7 @@ export default function PedidosEstabelecimento() {
 
       return pedido.status === filtroStatus;
     })
+
     .sort((pedidoA, pedidoB) => {
       if (ordenacao === "recentes") {
         const dataA = new Date(
@@ -532,6 +646,31 @@ export default function PedidosEstabelecimento() {
 
       return pedidoB.id - pedidoA.id;
     });
+
+  function agruparItensPorParticipante(itens: ItemPedido[]) {
+    const grupos = new Map<string, ItemPedido[]>();
+
+    for (const item of itens) {
+      const apelido = item.participante_apelido?.trim() || "Pedido individual";
+      const grupoAtual = grupos.get(apelido) ?? [];
+      grupoAtual.push(item);
+      grupos.set(apelido, grupoAtual);
+    }
+
+    return Array.from(grupos.entries()).map(([apelido, itensGrupo]) => ({
+      apelido,
+      itens: itensGrupo,
+      subtotal: itensGrupo.reduce((total, item) => total + item.subtotal, 0),
+      quantidade: itensGrupo.reduce(
+        (total, item) => total + item.quantidade,
+        0,
+      ),
+    }));
+  }
+
+  function pedidoTemParticipantes(itens: ItemPedido[]) {
+    return itens.some((item) => Boolean(item.participante_apelido?.trim()));
+  }
 
   return (
     <>
@@ -700,10 +839,16 @@ export default function PedidosEstabelecimento() {
                       >
                         {pedido.status}
                       </span>
+
+                      {pedido.colaborativo && (
+                        <span className="rounded-full bg-violet-100 px-3 py-1 text-sm font-semibold text-violet-700">
+                          Colaborativo
+                        </span>
+                      )}
                     </div>
 
                     <p className="mt-3 text-gray-700">
-                      Cliente:{" "}
+                      {pedido.colaborativo ? "Responsável:" : "Cliente:"}{" "}
                       <span className="font-medium">{pedido.cliente}</span>
                     </p>
 
@@ -824,6 +969,7 @@ export default function PedidosEstabelecimento() {
                           onChange={(evento) =>
                             alterarStatusOperacional(
                               pedido.id,
+
                               evento.target.value,
                             )
                           }
@@ -889,41 +1035,142 @@ export default function PedidosEstabelecimento() {
                     {carregandoItens === pedido.id ? (
                       <p className="text-gray-500">Carregando itens...</p>
                     ) : (
-                      <div className="space-y-3">
-                        {itensPorPedido[pedido.id]?.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex items-start justify-between gap-6 border-b border-gray-100 pb-3"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="break-words font-medium text-gray-900">
-                                {item.quantidade}x {item.nome}
-                              </p>
+                      (() => {
+                        const itens = itensPorPedido[pedido.id] ?? [];
+                        const colaborativo = pedidoTemParticipantes(itens);
 
-                              <p className="text-sm text-gray-500">
-                                R${" "}
-                                {item.preco_unitario
-                                  .toFixed(2)
-                                  .replace(".", ",")}{" "}
-                                cada
-                              </p>
+                        if (!colaborativo) {
+                          return (
+                            <div className="space-y-3">
+                              {itens.map((item) => (
+                                <div
+                                  key={item.id}
+                                  className="flex items-start justify-between gap-6 border-b border-gray-100 pb-3"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <p className="break-words font-medium text-gray-900">
+                                      {item.quantidade}x {item.nome}
+                                    </p>
 
-                              {item.observacao && (
-                                <p className="mt-2 break-words text-sm text-gray-700">
-                                  <span className="font-medium">
-                                    Observação:
-                                  </span>{" "}
-                                  {item.observacao}
-                                </p>
-                              )}
+                                    <p className="text-sm text-gray-500">
+                                      R${" "}
+                                      {item.preco_unitario
+                                        .toFixed(2)
+                                        .replace(".", ",")}{" "}
+                                      cada
+                                    </p>
+
+                                    {item.observacao && (
+                                      <p className="mt-2 break-words text-sm text-gray-700">
+                                        <span className="font-medium">
+                                          Observação:
+                                        </span>{" "}
+                                        {item.observacao}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
+                                    R${" "}
+                                    {item.subtotal.toFixed(2).replace(".", ",")}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        }
+
+                        const grupos = agruparItensPorParticipante(itens);
+
+                        return (
+                          <div>
+                            <div className="mb-4 flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-violet-700">
+                                Pedido colaborativo
+                              </span>
+                              <span className="text-sm text-gray-500">
+                                {grupos.length}{" "}
+                                {grupos.length === 1
+                                  ? "participante"
+                                  : "participantes"}
+                              </span>
                             </div>
 
-                            <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
-                              R$ {item.subtotal.toFixed(2).replace(".", ",")}
-                            </span>
+                            <div className="grid gap-4 lg:grid-cols-2">
+                              {grupos.map((grupo) => (
+                                <div
+                                  key={grupo.apelido}
+                                  className="overflow-hidden rounded-xl border border-gray-200 bg-gray-50"
+                                >
+                                  <div className="flex items-center justify-between gap-4 border-b border-gray-200 bg-white px-4 py-3">
+                                    <div className="flex min-w-0 items-center gap-3">
+                                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100 font-bold text-red-600">
+                                        {grupo.apelido.charAt(0).toUpperCase()}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <p className="truncate font-bold text-gray-900">
+                                          {grupo.apelido}
+                                        </p>
+                                        <p className="text-xs text-gray-500">
+                                          {grupo.quantidade}{" "}
+                                          {grupo.quantidade === 1
+                                            ? "item"
+                                            : "itens"}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <span className="shrink-0 text-sm font-bold text-gray-900">
+                                      R${" "}
+                                      {grupo.subtotal
+                                        .toFixed(2)
+                                        .replace(".", ",")}
+                                    </span>
+                                  </div>
+
+                                  <div className="space-y-3 p-4">
+                                    {grupo.itens.map((item) => (
+                                      <div
+                                        key={item.id}
+                                        className="flex items-start justify-between gap-4 border-b border-gray-200 pb-3 last:border-0 last:pb-0"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <p className="font-medium text-gray-900">
+                                            {item.quantidade}x {item.nome}
+                                          </p>
+                                          <p className="mt-0.5 text-xs text-gray-500">
+                                            R${" "}
+                                            {item.preco_unitario
+                                              .toFixed(2)
+                                              .replace(".", ",")}{" "}
+                                            cada
+                                          </p>
+
+                                          {item.observacao && (
+                                            <p className="mt-2 break-words rounded-lg bg-white px-3 py-2 text-xs text-gray-600">
+                                              <span className="font-semibold">
+                                                Obs.:
+                                              </span>{" "}
+                                              {item.observacao}
+                                            </p>
+                                          )}
+                                        </div>
+
+                                        <span className="shrink-0 text-sm font-semibold text-gray-900">
+                                          R${" "}
+                                          {item.subtotal
+                                            .toFixed(2)
+                                            .replace(".", ",")}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                        ))}
-                      </div>
+                        );
+                      })()
                     )}
                   </div>
                 )}
@@ -971,6 +1218,7 @@ export default function PedidosEstabelecimento() {
               value={motivoAcao}
               onChange={(evento) => {
                 setMotivoAcao(evento.target.value);
+
                 setErroModal("");
               }}
               maxLength={500}
