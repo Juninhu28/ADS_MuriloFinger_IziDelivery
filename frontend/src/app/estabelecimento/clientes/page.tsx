@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { normalizar } from "../../catalogo";
 
 type Cliente = {
   id: number;
@@ -23,6 +24,7 @@ type PedidoCliente = {
 };
 
 export default function ClientesEstabelecimento() {
+  const [busca,setBusca] = useState("");
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [clienteAberto, setClienteAberto] = useState<number | null>(null);
   const [pedidos, setPedidos] = useState<Record<number, PedidoCliente[]>>({});
@@ -104,6 +106,7 @@ export default function ClientesEstabelecimento() {
     }
   }
 
+  const filtrados = clientes.filter(c => !busca.trim() || normalizar(c.nome).includes(normalizar(busca)) || (/^[\d\s()+.-]+$/.test(busca) && c.telefone.replace(/\D/g, "").includes(busca.replace(/\D/g,""))));
   return (
     <main className="min-h-screen bg-gray-100 p-4 sm:p-8">
       <div className="mx-auto max-w-6xl">
@@ -115,8 +118,11 @@ export default function ClientesEstabelecimento() {
           </p>
         </div>
 
-        <div className="mt-8 space-y-4">
-          {clientes.map((cliente) => {
+        <input aria-label="Buscar clientes" value={busca} onChange={e=>setBusca(e.target.value)} placeholder="Buscar por nome ou celular" className="mt-6 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-gray-900 sm:max-w-md" />
+        <p className="mt-3 text-sm text-gray-500">{filtrados.length} cliente(s)</p>
+        <div className="mt-4 space-y-4">
+          {filtrados.length === 0 && <p className="rounded-xl bg-white p-6 text-gray-500">Nenhum cliente encontrado.</p>}
+          {filtrados.map((cliente) => {
             const aberto = clienteAberto === cliente.id;
 
             return (

@@ -1,6 +1,11 @@
 "use client";
 
+import DetalhesItem from "../../DetalhesItem";
+
 import { useEffect, useRef, useState } from "react";
+import { normalizar } from "../../catalogo";
+const dataLocal = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -98,6 +103,16 @@ export default function PedidosEstabelecimento() {
 
   const [visao, setVisao] = useState<VisaoPedidos>("andamento");
 
+  const [busca, setBusca] = useState("");
+  const [hoje, setHoje] = useState(false);
+  const [inicio, setInicio] = useState("");
+  const [fim, setFim] = useState("");
+  const [periodoAplicado, setPeriodoAplicado] = useState<{
+    inicio: string;
+    fim: string;
+    hoje: boolean;
+  } | null>(null);
+  const [erroDatas, setErroDatas] = useState("");
   const [filtroStatus, setFiltroStatus] = useState("Todos");
 
   const [ordenacao, setOrdenacao] = useState<OrdenacaoPedidos>("numero");
@@ -500,6 +515,7 @@ export default function PedidosEstabelecimento() {
 
   function mudarVisao(novaVisao: VisaoPedidos) {
     setVisao(novaVisao);
+    setBusca("");
 
     setFiltroStatus("Todos");
 
@@ -619,7 +635,66 @@ export default function PedidosEstabelecimento() {
     );
   });
 
+  const dataHoje = dataLocal(new Date());
+  const dataValida = (v: string) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+    v >= "1900-01-01" &&
+    !Number.isNaN(new Date(v + "T12:00:00").getTime()) &&
+    dataLocal(new Date(v + "T12:00:00")) === v;
+  function aplicarPeriodo() {
+    if (hoje) {
+      setPeriodoAplicado({ inicio: "", fim: "", hoje: true });
+      setErroDatas("");
+      return;
+    }
+    if (!inicio && !fim) {
+      setPeriodoAplicado(null);
+      setErroDatas("");
+      return;
+    }
+    if (
+      !dataValida(inicio) ||
+      !dataValida(fim) ||
+      inicio > fim ||
+      fim > dataHoje
+    ) {
+      setErroDatas(
+        "Informe as duas datas válidas, em ordem crescente e sem datas futuras.",
+      );
+      return;
+    }
+    const maximo = new Date(inicio + "T12:00:00");
+    const mes = maximo.getMonth();
+    maximo.setFullYear(maximo.getFullYear() + 1);
+    if (maximo.getMonth() !== mes) maximo.setDate(0);
+    if (fim > dataLocal(maximo)) {
+      setErroDatas("O intervalo máximo é de um ano.");
+      return;
+    }
+    setPeriodoAplicado({ inicio, fim, hoje: false });
+    setErroDatas("");
+  }
   const pedidosFiltrados = pedidosDaVisao
+    .filter((pedido) => {
+      const termo = normalizar(busca).replace(/^#/, "");
+      if (
+        termo &&
+        (/^\d+$/.test(termo)
+          ? String(pedido.id) !== termo
+          : !normalizar(pedido.cliente || "").includes(termo))
+      )
+        return false;
+      if (visao !== "historico") return true;
+      const data = dataLocal(
+        new Date(pedido.finalizado_em || pedido.criado_em),
+      );
+      return (
+        !periodoAplicado ||
+        (periodoAplicado.hoje
+          ? data === dataHoje
+          : data >= periodoAplicado.inicio && data <= periodoAplicado.fim)
+      );
+    })
 
     .filter((pedido) => {
       if (filtroStatus === "Todos") {
@@ -733,6 +808,91 @@ export default function PedidosEstabelecimento() {
             </div>
 
             <div className="mt-4 flex flex-wrap items-end gap-4">
+              <label className="text-sm font-medium text-gray-700">
+                Buscar pedido
+                <input
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  placeholder="Número exato ou nome do cliente"
+                  className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 sm:w-72"
+                />
+              </label>
+              {visao === "historico" && (
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={hoje}
+                      onChange={(e) => {
+                        setHoje(e.target.checked);
+                        setErroDatas("");
+                      }}
+                    />{" "}
+                    Hoje
+                  </label>
+                  <label className="text-sm text-gray-700">
+                    Finalizado de
+                    <input
+                      type="date"
+                      value={inicio}
+                      max={dataHoje}
+                      disabled={hoje}
+                      onChange={(e) => {
+                        setInicio(e.target.value);
+                        setErroDatas("");
+                      }}
+                      className="mt-1 block rounded-lg border border-gray-300 bg-white p-2 disabled:opacity-50"
+                    />
+                  </label>
+                  <label className="text-sm text-gray-700">
+                    Até
+                    <input
+                      type="date"
+                      value={fim}
+                      max={dataHoje}
+                      disabled={hoje}
+                      onChange={(e) => {
+                        setFim(e.target.value);
+                        setErroDatas("");
+                      }}
+                      className="mt-1 block rounded-lg border border-gray-300 bg-white p-2 disabled:opacity-50"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={aplicarPeriodo}
+                    className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"
+                  >
+                    Filtrar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHoje(false);
+                      setInicio("");
+                      setFim("");
+                      setPeriodoAplicado(null);
+                      setErroDatas("");
+                    }}
+                    className="rounded-lg border bg-white px-3 py-2 text-sm text-gray-700"
+                  >
+                    Limpar
+                  </button>
+                  {periodoAplicado && (
+                    <p className="w-full text-xs text-gray-500">
+                      Período aplicado:{" "}
+                      {periodoAplicado.hoje
+                        ? "Hoje"
+                        : `${periodoAplicado.inicio.split("-").reverse().join("/")} a ${periodoAplicado.fim.split("-").reverse().join("/")}`}
+                    </p>
+                  )}
+                  {erroDatas && (
+                    <p role="alert" className="w-full text-sm text-red-600">
+                      {erroDatas}
+                    </p>
+                  )}
+                </div>
+              )}
               {visao !== "nao-vistos" && (
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">
@@ -1060,14 +1220,9 @@ export default function PedidosEstabelecimento() {
                                       cada
                                     </p>
 
-                                    {item.observacao && (
-                                      <p className="mt-2 break-words text-sm text-gray-700">
-                                        <span className="font-medium">
-                                          Observação:
-                                        </span>{" "}
-                                        {item.observacao}
-                                      </p>
-                                    )}
+                                    <DetalhesItem
+                                      observacao={item.observacao}
+                                    />
                                   </div>
 
                                   <span className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
@@ -1146,14 +1301,9 @@ export default function PedidosEstabelecimento() {
                                             cada
                                           </p>
 
-                                          {item.observacao && (
-                                            <p className="mt-2 break-words rounded-lg bg-white px-3 py-2 text-xs text-gray-600">
-                                              <span className="font-semibold">
-                                                Obs.:
-                                              </span>{" "}
-                                              {item.observacao}
-                                            </p>
-                                          )}
+                                          <DetalhesItem
+                                            observacao={item.observacao}
+                                          />
                                         </div>
 
                                         <span className="shrink-0 text-sm font-semibold text-gray-900">

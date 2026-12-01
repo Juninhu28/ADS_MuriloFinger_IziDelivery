@@ -1,6 +1,15 @@
 "use client";
 
+import DetalhesItem from "./DetalhesItem";
+
 import { useEffect, useRef, useState } from "react";
+import {
+  carregarCatalogo,
+  identidadePadrao,
+  normalizar,
+  type Adicional,
+  type Identidade,
+} from "./catalogo";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
@@ -8,6 +17,8 @@ const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://127.0.0.1:8000";
 
 type Produto = {
   id: number;
+  grupo_id?: number | null;
+  grupo_nome?: string | null;
   nome: string;
   descricao: string;
   preco: number;
@@ -106,6 +117,15 @@ type PedidoCriado = {
   motivo_status: string | null;
 };
 
+type PedidoHistoricoCliente = {
+  id: number;
+  status: string;
+  total: number;
+  criado_em: string;
+  tipo_entrega: string;
+  forma_pagamento: string | null;
+};
+
 type NotificacaoPedido = {
   titulo: string;
   descricao: string;
@@ -114,6 +134,36 @@ type NotificacaoPedido = {
 } | null;
 
 export default function Home() {
+  const [identidade, setIdentidade] = useState<Identidade>(identidadePadrao);
+  const [adicionais, setAdicionais] = useState<Adicional[]>([]);
+  const [selecionados, setSelecionados] = useState<number[]>([]);
+  const [buscaProduto, setBuscaProduto] = useState("");
+  const [categoriaAtual, setCategoriaAtual] = useState("");
+  const [compacto, setCompacto] = useState(false);
+  const [animarCarrinho, setAnimarCarrinho] = useState(false);
+  const [avisoCatalogo, setAvisoCatalogo] = useState("");
+  const timerCarrinho = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const topoVitrine = useRef<HTMLDivElement | null>(null);
+  const animacaoCarrinho = () => {
+    if (timerCarrinho.current) clearTimeout(timerCarrinho.current);
+    setAnimarCarrinho(true);
+    timerCarrinho.current = setTimeout(() => setAnimarCarrinho(false), 850);
+  };
+  useEffect(() => {
+    carregarCatalogo()
+      .then((d) => {
+        if (d.identidade) setIdentidade(d.identidade);
+        setAdicionais(d.adicionais.filter((a) => a.ativo));
+      })
+      .catch(() =>
+        setAvisoCatalogo(
+          "Não foi possível carregar a identidade do estabelecimento.",
+        ),
+      );
+    return () => {
+      if (timerCarrinho.current) clearTimeout(timerCarrinho.current);
+    };
+  }, []);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
   const [carrinhoCarregado, setCarrinhoCarregado] = useState(false);
@@ -155,6 +205,58 @@ export default function Home() {
   const [clienteEncontrado, setClienteEncontrado] = useState(false);
   const [clienteLogado, setClienteLogado] = useState(false);
   const [menuContaAberto, setMenuContaAberto] = useState(false);
+  const [historicoAberto, setHistoricoAberto] = useState(false);
+  const [abrirHistoricoAposLogin, setAbrirHistoricoAposLogin] = useState(false);
+  const [historicoCliente, setHistoricoCliente] = useState<
+    PedidoHistoricoCliente[]
+  >([]);
+  const [carregandoHistorico, setCarregandoHistorico] = useState(false);
+  const [erroHistorico, setErroHistorico] = useState("");
+  const [recarregarHistorico, setRecarregarHistorico] = useState(0);
+  useEffect(() => {
+    if (!historicoAberto || !clienteLogado || !clienteId || !telefone) return;
+    const controller = new AbortController();
+    setCarregandoHistorico(true);
+    setErroHistorico("");
+    setHistoricoCliente([]);
+    fetch(
+      `${API_URL}/api/clientes/${clienteId}/meus-pedidos?telefone=${encodeURIComponent(telefone)}`,
+      { signal: controller.signal, cache: "no-store" },
+    )
+      .then(async (r) => {
+        if (!r.ok) throw new Error("Não foi possível consultar seus pedidos.");
+        return r.json();
+      })
+      .then((d) => {
+        if (!controller.signal.aborted)
+          setHistoricoCliente(Array.isArray(d) ? d : []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setErroHistorico(
+            "Não foi possível consultar seus pedidos. Tente novamente.",
+          );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCarregandoHistorico(false);
+      });
+    return () => controller.abort();
+  }, [
+    historicoAberto,
+    clienteLogado,
+    clienteId,
+    telefone,
+    recarregarHistorico,
+  ]);
+  function abrirMeusPedidos() {
+    setMenuContaAberto(false);
+    if (!clienteLogado || !clienteId) {
+      abrirLoginCabecalho();
+      setAbrirHistoricoAposLogin(true);
+      return;
+    }
+    setHistoricoAberto(true);
+  }
   const [loginCabecalhoAberto, setLoginCabecalhoAberto] = useState(false);
   const [telefoneLogin, setTelefoneLogin] = useState("");
   const [nomeLogin, setNomeLogin] = useState("");
@@ -215,7 +317,15 @@ export default function Home() {
   useEffect(() => {
     fetch(`${API_URL}/api/produtos`)
       .then((resposta) => resposta.json())
-      .then((dados) => setProdutos(dados));
+      .then((dados) => {
+        if (!Array.isArray(dados)) throw new Error();
+        setProdutos(dados);
+      })
+      .catch(() =>
+        setAvisoCatalogo(
+          "Não foi possível carregar o cardápio. Atualize a página.",
+        ),
+      );
   }, []);
 
   useEffect(() => {
@@ -687,6 +797,7 @@ export default function Home() {
 
   function abrirProduto(produto: Produto) {
     setProdutoSelecionado(produto);
+    setSelecionados([]);
     setQuantidadeSelecionada(1);
     setObservacaoProduto("");
   }
@@ -702,7 +813,23 @@ export default function Home() {
       return;
     }
 
-    const observacao = observacaoProduto.trim();
+    const extras = adicionais
+      .filter((a) => selecionados.includes(a.id))
+      .map((a) => a.nome);
+    const observacao = [
+      extras.length ? `Adicionais: ${extras.join(", ")}` : "",
+      observacaoProduto.trim(),
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    if (observacao.length > 500) {
+      setAvisoColaborativo({
+        titulo: "Observação muito longa",
+        descricao:
+          "Reduza as observações ou os adicionais para até 500 caracteres.",
+      });
+      return;
+    }
 
     if (carrinhoColaborativo) {
       if (!sessaoTokenColaborativa || !participanteTokenColaborativo) {
@@ -755,6 +882,7 @@ export default function Home() {
 
         setCarrinhoColaborativo(dados);
         fecharProduto();
+        animacaoCarrinho();
       } catch (erro) {
         console.error(erro);
         setAvisoColaborativo({
@@ -799,6 +927,7 @@ export default function Home() {
     });
 
     fecharProduto();
+    animacaoCarrinho();
   }
 
   function salvarSessaoCliente(
@@ -1729,6 +1858,10 @@ export default function Home() {
     if (origem === "cabecalho") {
       await recuperarCarrinhoColaborativoDoCriador(id);
       setLoginCabecalhoAberto(false);
+      if (abrirHistoricoAposLogin) {
+        setHistoricoAberto(true);
+        setAbrirHistoricoAposLogin(false);
+      }
       setTelefoneLogin("");
       setNomeLogin("");
       setClienteLoginEncontrado(null);
@@ -1742,6 +1875,7 @@ export default function Home() {
   }
 
   function abrirLoginCabecalho() {
+    setAbrirHistoricoAposLogin(false);
     setMenuContaAberto(false);
     setTelefoneLogin("");
     setNomeLogin("");
@@ -1757,6 +1891,7 @@ export default function Home() {
     }
 
     setLoginCabecalhoAberto(false);
+    setAbrirHistoricoAposLogin(false);
     setTelefoneLogin("");
     setNomeLogin("");
     setClienteLoginEncontrado(null);
@@ -2052,6 +2187,9 @@ export default function Home() {
     setMenuContaAberto(false);
     setLoginCabecalhoAberto(false);
     setEditarPerfilAberto(false);
+    setHistoricoAberto(false);
+    setHistoricoCliente([]);
+    setAbrirHistoricoAposLogin(false);
     setClienteLogado(false);
     setClienteId(null);
     setNomeCliente("");
@@ -2725,31 +2863,162 @@ export default function Home() {
     );
   }
 
+  const gruposVisiveis = Array.from(
+    new Set(produtos.map((p) => p.grupo_nome || "Outros")),
+  )
+    .map((nome) => ({
+      nome,
+      produtos: produtos.filter(
+        (p) =>
+          (p.grupo_nome || "Outros") === nome &&
+          (!buscaProduto.trim() ||
+            normalizar(p.nome + " " + (p.descricao || "")).includes(
+              normalizar(buscaProduto),
+            )),
+      ),
+    }))
+    .filter((g) => g.produtos.length > 0);
+  useEffect(() => {
+    const atualizar = () => {
+      setCompacto(
+        (topoVitrine.current?.getBoundingClientRect().bottom ?? 100) < 90,
+      );
+      const secoes = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-categoria-cardapio]"),
+      );
+      let atual = secoes[0]?.dataset.categoriaCardapio ?? "";
+      for (const secao of secoes) {
+        if (secao.getBoundingClientRect().top <= 150)
+          atual = secao.dataset.categoriaCardapio ?? atual;
+      }
+      setCategoriaAtual(atual);
+    };
+    atualizar();
+    window.addEventListener("scroll", atualizar, { passive: true });
+    window.addEventListener("resize", atualizar);
+    return () => {
+      window.removeEventListener("scroll", atualizar);
+      window.removeEventListener("resize", atualizar);
+    };
+  }, [produtos, buscaProduto]);
+  const navegarCategoria = (nome: string) => {
+    setCategoriaAtual(nome);
+    Array.from(
+      document.querySelectorAll<HTMLElement>("[data-categoria-cardapio]"),
+    )
+      .find((el) => el.dataset.categoriaCardapio === nome)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const seletorCategoria = (
+    <select
+      aria-label="Ir para categoria"
+      value={categoriaAtual}
+      onChange={(e) => navegarCategoria(e.target.value)}
+      className="min-w-0 max-w-[145px] rounded-lg border border-gray-200 bg-white px-2 py-2.5 text-sm font-semibold text-gray-700 sm:max-w-[210px]"
+    >
+      <option value="" disabled>
+        Categorias
+      </option>
+      {gruposVisiveis.map((g) => (
+        <option key={g.nome} value={g.nome}>
+          {g.nome}
+        </option>
+      ))}
+    </select>
+  );
+  const campoBusca = (
+    <input
+      aria-label="Buscar produto"
+      value={buscaProduto}
+      onChange={(e) => setBuscaProduto(e.target.value)}
+      placeholder="Buscar no cardápio"
+      className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-red-500 sm:max-w-sm"
+    />
+  );
   return (
     <main className="min-h-screen bg-gray-100">
-      <header className="bg-red-600 px-4 py-4 text-white sm:px-6 sm:py-5">
+      <header
+        className={`sticky top-0 z-40 px-4 py-3 transition-colors sm:px-6 ${compacto ? "border-b border-gray-200 bg-white text-gray-900 shadow-sm" : "bg-red-600 text-white"}`}
+      >
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-6">
-          <div>
-            <h1 className="text-2xl font-bold sm:text-3xl">iziDelivery</h1>
-
-            <p className="mt-1 text-red-100">
-              Faça seu pedido de forma simples e rápida
-            </p>
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
+            {compacto ? (
+              <>
+                {identidade.logo_url ? (
+                  <img
+                    src={API_URL + identidade.logo_url}
+                    alt={identidade.nome}
+                    className="hidden h-11 w-11 rounded-lg object-cover sm:block"
+                  />
+                ) : (
+                  <span className="hidden h-11 w-11 items-center justify-center rounded-lg bg-red-600 font-bold text-white sm:flex">
+                    {identidade.nome.charAt(0)}
+                  </span>
+                )}
+                {seletorCategoria}
+                {campoBusca}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                className="flex items-center gap-2 rounded-lg bg-white/15 px-4 py-2 font-semibold"
+              >
+                ⌂ <span>Início</span>
+              </button>
+            )}
           </div>
 
+          <button
+            type="button"
+            onClick={() =>
+              document
+                .getElementById("carrinho")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
+            className={`shrink-0 rounded-lg px-2 py-2 text-sm font-semibold lg:hidden ${compacto ? "text-red-600" : "text-white"}`}
+            aria-label="Ver carrinho"
+          >
+            🛍{" "}
+            {carrinhoColaborativo
+              ? carrinhoColaborativo.itens.reduce((n, i) => n + i.quantidade, 0)
+              : carrinho.reduce((n, i) => n + i.quantidade, 0)}
+          </button>
+          <button
+            type="button"
+            onClick={abrirMeusPedidos}
+            aria-label="Meus pedidos"
+            className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold hover:bg-gray-500/10"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              className="h-6 w-6"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M6 7h12l2 14H4L6 7Z M9 9V5a3 3 0 0 1 6 0v4 M9 15l2 2 4-4"
+              />
+            </svg>
+            <span className="hidden sm:inline">Pedidos</span>
+          </button>
           {clienteLogado ? (
             <div className="relative z-50">
               <button
                 type="button"
                 onClick={() => setMenuContaAberto((aberto) => !aberto)}
-                className="flex cursor-pointer items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 transition hover:border-white/70 hover:bg-red-700/60 sm:px-4 sm:py-3"
+                className="flex cursor-pointer items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 transition hover:border-gray-300 hover:bg-red-500/10 sm:px-4 sm:py-3"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-lg font-bold text-red-600 shadow-sm">
                   {nomeCliente.charAt(0).toUpperCase()}
                 </div>
 
                 <div className="hidden text-left sm:block">
-                  <p className="text-xs text-red-100">Minha conta</p>
+                  <p className="text-xs opacity-75">Minha conta</p>
 
                   <p className="max-w-40 truncate font-semibold">
                     {nomeCliente}
@@ -2806,7 +3075,7 @@ export default function Home() {
             <button
               type="button"
               onClick={abrirLoginCabecalho}
-              className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/30 px-3 py-2.5 font-semibold text-white transition hover:border-white hover:bg-red-700/60 sm:gap-3 sm:px-4 sm:py-3"
+              className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 font-semibold transition sm:gap-3 sm:px-4 ${compacto ? "border-gray-200 text-gray-700 hover:bg-gray-100" : "border-white/30 text-white hover:bg-red-700"}`}
             >
               <svg
                 viewBox="0 0 24 24"
@@ -2830,55 +3099,151 @@ export default function Home() {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:gap-8 sm:px-6 sm:py-10 lg:grid-cols-3">
-        <section className="lg:col-span-2">
-          <h2 className="mb-6 text-2xl font-bold text-gray-900">Cardápio</h2>
-
-          <div className="grid gap-5 md:grid-cols-2">
-            {produtos.map((produto) => (
-              <button
-                key={produto.id}
-                type="button"
-                onClick={() => abrirProduto(produto)}
-                className="flex min-h-[170px] w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md sm:flex-row sm:p-5"
-              >
-                <div className="flex min-w-0 flex-1 flex-col pb-4 sm:pb-0 sm:pr-5">
-                  <h3 className="text-lg font-bold text-gray-900">
-                    {produto.nome}
-                  </h3>
-
-                  {produto.descricao && (
-                    <p className="mt-2 line-clamp-3 text-sm leading-6 text-gray-500">
-                      {produto.descricao}
-                    </p>
-                  )}
-
-                  <div className="mt-auto pt-4">
-                    <span className="text-lg font-bold text-red-600">
-                      R$ {produto.preco.toFixed(2).replace(".", ",")}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="h-44 w-full shrink-0 overflow-hidden rounded-xl bg-gray-100 sm:h-32 sm:w-32">
-                  {produto.imagem_url ? (
-                    <img
-                      src={`${API_URL}${produto.imagem_url}`}
-                      alt={produto.nome}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-gray-400">
-                      Sem imagem
-                    </div>
-                  )}
-                </div>
-              </button>
-            ))}
+      <div
+        ref={topoVitrine}
+        className="bg-gradient-to-b from-red-600 from-35% to-gray-100 to-35% px-4 pb-4 sm:px-6"
+      >
+        <div className="mx-auto max-w-6xl">
+          <div className="h-36 overflow-hidden rounded-2xl border-4 border-white bg-gradient-to-br from-red-800 via-red-600 to-orange-500 shadow-sm sm:h-64 lg:h-72">
+            {identidade.capa_url ? (
+              <img
+                src={API_URL + identidade.capa_url}
+                alt={`Capa de ${identidade.nome}`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center text-2xl font-bold text-white/90">
+                {identidade.nome}
+              </div>
+            )}
           </div>
+          <div className="relative -mt-7 flex items-end gap-4 px-3 sm:-mt-12 sm:gap-6 sm:px-6">
+            <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-red-600 text-4xl font-bold text-white shadow-md sm:h-36 sm:w-36">
+              {identidade.logo_url ? (
+                <img
+                  src={API_URL + identidade.logo_url}
+                  alt={`Logotipo de ${identidade.nome}`}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                identidade.nome.charAt(0).toUpperCase()
+              )}
+            </div>
+            <div className="min-w-0 pb-1">
+              <h1 className="break-words text-2xl font-extrabold text-gray-900 sm:text-4xl">
+                {identidade.nome}
+              </h1>
+              <p className="mt-2 text-sm text-gray-600">
+                ⌖ {identidade.localizacao}{" "}
+                <span className="hidden sm:inline">
+                  {" "}
+                  · Faça seu pedido online
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 sm:gap-8 sm:px-6 sm:py-10 lg:grid-cols-3">
+        <section className="min-w-0 lg:col-span-2">
+          <h2 className="mb-4 text-2xl font-bold text-gray-900">Cardápio</h2>
+          {!compacto && (
+            <div className="mb-6 flex flex-wrap gap-2">
+              {seletorCategoria}
+              {campoBusca}
+            </div>
+          )}
+          {avisoCatalogo && (
+            <p
+              role="alert"
+              className="mb-4 rounded-lg bg-red-50 p-3 text-red-700"
+            >
+              {avisoCatalogo}
+            </p>
+          )}
+          {!gruposVisiveis.length && (
+            <p className="rounded-xl bg-white p-6 text-gray-500">
+              Nenhum produto encontrado.
+            </p>
+          )}
+          {gruposVisiveis.map((grupo) => (
+            <div
+              key={grupo.nome}
+              data-categoria-cardapio={grupo.nome}
+              className="mb-8 scroll-mt-28"
+            >
+              <h3 className="mb-4 text-xl font-bold text-gray-900">
+                {grupo.nome}
+              </h3>
+              <div className="grid gap-4 md:grid-cols-2">
+                {grupo.produtos.map((produto) => (
+                  <button
+                    key={produto.id}
+                    type="button"
+                    onClick={() => abrirProduto(produto)}
+                    className="flex min-h-[130px] w-full cursor-pointer flex-row overflow-hidden rounded-xl border border-gray-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md sm:p-4"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col pr-3">
+                      <h3 className="text-lg font-bold text-gray-900">
+                        {produto.nome}
+                      </h3>
+
+                      {produto.descricao && (
+                        <p className="mt-2 line-clamp-3 text-sm leading-6 text-gray-500">
+                          {produto.descricao}
+                        </p>
+                      )}
+
+                      <div className="mt-auto pt-4">
+                        <span className="text-lg font-bold text-red-600">
+                          R$ {produto.preco.toFixed(2).replace(".", ",")}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-gray-100 sm:h-28 sm:w-28">
+                      {produto.imagem_url ? (
+                        <img
+                          src={`${API_URL}${produto.imagem_url}`}
+                          alt={produto.nome}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-gray-400">
+                          Sem imagem
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </section>
 
-        <aside className="h-fit rounded-xl bg-white p-6 shadow-sm">
+        <aside
+          id="carrinho"
+          className="relative scroll-mt-24 h-fit self-start rounded-2xl bg-white p-5 shadow-sm lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto"
+        >
+          {animarCarrinho && (
+            <div
+              role="status"
+              className="izi-cart-feedback pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center rounded-2xl bg-white/70 backdrop-blur-sm"
+            >
+              <svg
+                className="izi-cart-bag h-14 w-14 text-red-600"
+                viewBox="0 0 48 48"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M9 17h30l3 25H6zM16 17v-5a8 8 0 0 1 16 0v5M24 24v12M18 30h12" />
+              </svg>
+              <span className="mt-2 font-bold text-red-600">Adicionado!</span>
+            </div>
+          )}
           {!carrinhoColaborativo ? (
             <>
               <div className="flex items-start justify-between gap-3">
@@ -2950,11 +3315,7 @@ export default function Home() {
                               {item.produto.nome}
                             </p>
 
-                            {item.observacao && (
-                              <p className="mt-1 break-words text-sm text-gray-500">
-                                Obs.: {item.observacao}
-                              </p>
-                            )}
+                            <DetalhesItem observacao={item.observacao} />
 
                             <p className="mt-1 text-sm text-gray-400">
                               R${" "}
@@ -3184,11 +3545,7 @@ export default function Home() {
                                 <p className="font-medium text-gray-900">
                                   {item.produto_nome}
                                 </p>
-                                {item.observacao && (
-                                  <p className="mt-1 text-xs text-gray-500">
-                                    Obs.: {item.observacao}
-                                  </p>
-                                )}
+                                <DetalhesItem observacao={item.observacao} />
                               </div>
                               <p className="shrink-0 text-sm font-semibold text-gray-900">
                                 R$ {item.subtotal.toFixed(2).replace(".", ",")}
@@ -3401,6 +3758,22 @@ export default function Home() {
           )}
         </aside>
       </div>
+      <footer className="mt-6 bg-red-600 px-5 py-7 text-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 text-sm">
+          <div>
+            <p className="font-semibold">
+              {identidade.nome} · {new Date().getFullYear()} · Todos os direitos
+              reservados
+            </p>
+            <p className="mt-2 text-red-100">
+              CNPJ: {identidade.cnpj} | {formatarTelefone(identidade.telefone)}
+            </p>
+          </div>
+          <span>
+            Plataforma fornecida por <strong>iziDelivery</strong>
+          </span>
+        </div>
+      </footer>
       {checkoutAberto && (
         <div
           onClick={
@@ -3968,10 +4341,24 @@ export default function Home() {
                     >
                       <div className="flex items-center justify-between gap-4">
                         <div>
-                          <p className="font-semibold text-gray-900">PIX</p>
+                          <p className="flex items-center gap-2 font-semibold text-gray-900">
+                            <svg
+                              aria-hidden="true"
+                              viewBox="0 0 24 24"
+                              className="h-7 w-7 text-teal-600"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="m3 10 6-6a4 4 0 0 1 6 0l6 6M3 14l6 6a4 4 0 0 0 6 0l6-6M2 12h3l5 5a3 3 0 0 0 4 0l5-5h3M2 12h3l5-5a3 3 0 0 1 4 0l5 5h3" />
+                            </svg>{" "}
+                            PIX
+                          </p>
 
                           <p className="mt-1 text-sm text-gray-500">
-                            Pague utilizando chave PIX ou QR Code.
+                            Pagamento via PIX diretamente com o estabelecimento.
                           </p>
                         </div>
 
@@ -4000,7 +4387,21 @@ export default function Home() {
                     >
                       <div className="flex items-center justify-between gap-4">
                         <div>
-                          <p className="font-semibold text-gray-900">
+                          <p className="flex items-center gap-2 font-semibold text-gray-900">
+                            <svg
+                              aria-hidden="true"
+                              viewBox="0 0 24 24"
+                              className="h-7 w-7 text-green-600"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.7"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <rect x="2" y="4" width="20" height="11" rx="2" />
+                              <path d="M2 18h20M4 21h16M5 8h1m12 3h1" />
+                              <circle cx="12" cy="9.5" r="2.5" />
+                            </svg>{" "}
                             Dinheiro
                           </p>
 
@@ -4023,31 +4424,6 @@ export default function Home() {
                       </div>
                     </button>
                   </div>
-
-                  {formaPagamento === "Pix" && (
-                    <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4">
-                      <p className="font-medium text-blue-900">
-                        Pagamento via PIX
-                      </p>
-
-                      <p className="mt-1 text-sm leading-6 text-blue-700">
-                        A chave PIX e o QR Code do estabelecimento serão
-                        configurados posteriormente.
-                      </p>
-                    </div>
-                  )}
-
-                  {formaPagamento === "Dinheiro" && (
-                    <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-4">
-                      <p className="font-medium text-gray-900">
-                        Pagamento em dinheiro
-                      </p>
-
-                      <p className="mt-1 text-sm text-gray-500">
-                        A opção de informar troco poderá ser adicionada depois.
-                      </p>
-                    </div>
-                  )}
                 </div>
 
                 <button
@@ -4259,11 +4635,9 @@ export default function Home() {
                                       <p className="font-medium text-gray-900">
                                         {item.quantidade}x {item.produto_nome}
                                       </p>
-                                      {item.observacao && (
-                                        <p className="mt-1 text-sm text-gray-500">
-                                          Obs.: {item.observacao}
-                                        </p>
-                                      )}
+                                      <DetalhesItem
+                                        observacao={item.observacao}
+                                      />
                                     </div>
                                     <p className="shrink-0 font-semibold text-gray-900">
                                       R${" "}
@@ -4295,12 +4669,7 @@ export default function Home() {
                               {item.produto.preco.toFixed(2).replace(".", ",")}{" "}
                               cada
                             </p>
-                            {item.observacao && (
-                              <p className="mt-2 break-words text-sm text-gray-600">
-                                <span className="font-medium">Observação:</span>{" "}
-                                {item.observacao}
-                              </p>
-                            )}
+                            <DetalhesItem observacao={item.observacao} />
                           </div>
                           <p className="shrink-0 whitespace-nowrap font-semibold text-gray-900">
                             R${" "}
@@ -5152,6 +5521,92 @@ export default function Home() {
         </div>
       )}
 
+      {historicoAberto && clienteLogado && clienteId && (
+        <div
+          onClick={() => setHistoricoAberto(false)}
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Meus pedidos"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl sm:p-7"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-2xl font-bold text-gray-900">Meus pedidos</h2>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setHistoricoAberto(false)}
+                className="rounded-lg px-3 py-2 text-xl text-gray-500 hover:bg-gray-100"
+              >
+                ×
+              </button>
+            </div>
+            <p className="mt-2 text-sm text-gray-500">
+              Acompanhe seus pedidos em andamento e anteriores.
+            </p>
+            <button
+              type="button"
+              onClick={() => setRecarregarHistorico((n) => n + 1)}
+              disabled={carregandoHistorico}
+              className="mt-4 rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-700 disabled:opacity-50"
+            >
+              Atualizar
+            </button>
+            {carregandoHistorico ? (
+              <p className="py-8 text-center text-gray-500">
+                Carregando pedidos...
+              </p>
+            ) : erroHistorico ? (
+              <p role="alert" className="py-5 text-red-600">
+                {erroHistorico}
+              </p>
+            ) : historicoCliente.length === 0 ? (
+              <p className="py-8 text-center text-gray-500">
+                Você ainda não realizou nenhum pedido.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {historicoCliente.map((p) => (
+                  <article
+                    key={p.id}
+                    className="rounded-xl border border-gray-200 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold text-gray-900">Pedido #{p.id}</p>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${p.status === "Concluído" ? "bg-green-50 text-green-700" : ["Cancelado", "Recusado"].includes(p.status) ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}
+                      >
+                        {p.status}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-gray-500">
+                      {new Date(p.criado_em).toLocaleString("pt-BR")}
+                    </p>
+                    <div className="mt-2 flex justify-between gap-2 text-sm">
+                      <span className="text-gray-600">
+                        {p.tipo_entrega}
+                        {p.forma_pagamento
+                          ? ` · ${p.forma_pagamento === "Pix" ? "PIX" : p.forma_pagamento}`
+                          : ""}
+                      </span>
+                      <strong className="text-gray-900">
+                        {Number(p.total).toLocaleString("pt-BR", {
+                          style: "currency",
+                          currency: "BRL",
+                        })}
+                      </strong>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {loginCabecalhoAberto && (
         <div
           onClick={fecharLoginCabecalho}
@@ -5444,6 +5899,49 @@ export default function Home() {
                 </div>
 
                 <div className="flex-1 p-6">
+                  {adicionais.some(
+                    (a) =>
+                      a.grupo_id === null ||
+                      a.grupo_id === produtoSelecionado.grupo_id,
+                  ) && (
+                    <fieldset className="mb-5 space-y-2">
+                      <legend className="mb-2 font-semibold text-gray-900">
+                        Acompanhamentos opcionais
+                      </legend>
+                      <p className="text-xs text-gray-500">
+                        Sem custo adicional
+                      </p>
+                      {adicionais
+                        .filter(
+                          (a) =>
+                            a.grupo_id === null ||
+                            a.grupo_id === produtoSelecionado.grupo_id,
+                        )
+                        .map((a) => (
+                          <label
+                            key={a.id}
+                            className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 text-sm text-gray-800"
+                          >
+                            <input
+                              type="checkbox"
+                              className="accent-red-600"
+                              checked={selecionados.includes(a.id)}
+                              onChange={(e) =>
+                                setSelecionados((ids) =>
+                                  e.target.checked
+                                    ? [...ids, a.id]
+                                    : ids.filter((id) => id !== a.id),
+                                )
+                              }
+                            />
+                            {a.nome}
+                            <span className="ml-auto text-xs text-gray-500">
+                              Grátis
+                            </span>
+                          </label>
+                        ))}
+                    </fieldset>
+                  )}
                   <div>
                     <label className="mb-2 block font-semibold text-gray-900">
                       Observações
@@ -5456,6 +5954,7 @@ export default function Home() {
                       }
                       placeholder="Ex.: sem cebola, molho separado..."
                       rows={4}
+                      maxLength={500}
                       className="w-full resize-none rounded-xl border border-gray-300 p-3 text-gray-900 outline-none focus:border-red-500"
                     />
                   </div>

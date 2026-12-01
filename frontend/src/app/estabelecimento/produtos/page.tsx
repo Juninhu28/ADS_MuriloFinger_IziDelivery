@@ -1,9 +1,13 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { carregarCatalogo, normalizar, type Grupo } from "../../catalogo";
+import Link from "next/link";
 
 type Produto = {
   id: number;
+  grupo_id: number | null;
+  grupo_nome: string | null;
   nome: string;
   descricao: string | null;
   preco: number;
@@ -12,6 +16,20 @@ type Produto = {
 };
 
 export default function ProdutosEstabelecimento() {
+  const [grupos, setGrupos] = useState<Grupo[]>([]);
+  const [grupoId, setGrupoId] = useState<number | null>(null);
+  const [filtroGrupo, setFiltroGrupo] = useState("");
+  const [busca, setBusca] = useState("");
+  const [feedback, setFeedback] = useState<{
+    texto: string;
+    erro: boolean;
+  } | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  useEffect(() => {
+    if (!feedback) return;
+    const t = setTimeout(() => setFeedback(null), 3500);
+    return () => clearTimeout(t);
+  }, [feedback]);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [nome, setNome] = useState("");
   const [descricao, setDescricao] = useState("");
@@ -32,25 +50,52 @@ export default function ProdutosEstabelecimento() {
   function carregarProdutos() {
     fetch("http://127.0.0.1:8000/api/estabelecimento/produtos")
       .then((resposta) => resposta.json())
-      .then((dados) => setProdutos(dados));
+      .then((dados) => {
+        if (!Array.isArray(dados)) throw new Error();
+        setProdutos(dados);
+      })
+      .catch(() =>
+        setFeedback({
+          texto:
+            "Não foi possível carregar os produtos. Confira o servidor e a migração SQL.",
+          erro: true,
+        }),
+      );
   }
 
   async function alterarStatusProduto(produtoId: number, ativo: boolean) {
-    const resposta = await fetch(
-      `http://127.0.0.1:8000/api/produtos/${produtoId}/status`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
+    try {
+      const resposta = await fetch(
+        `http://127.0.0.1:8000/api/produtos/${produtoId}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ativo,
+          }),
         },
-        body: JSON.stringify({
-          ativo,
-        }),
-      },
-    );
+      );
 
-    if (resposta.ok) {
-      carregarProdutos();
+      if (resposta.ok) {
+        carregarProdutos();
+        setFeedback({
+          texto: ativo
+            ? "Produto reativado com sucesso!"
+            : "Produto inativado com sucesso!",
+          erro: false,
+        });
+      } else
+        setFeedback({
+          texto: "Não foi possível alterar o produto.",
+          erro: true,
+        });
+    } catch {
+      setFeedback({
+        texto: "Falha de conexão ao alterar o produto.",
+        erro: true,
+      });
     }
   }
 
@@ -72,6 +117,7 @@ export default function ProdutosEstabelecimento() {
   function iniciarEdicao(produto: Produto) {
     const abrirProduto = () => {
       setProdutoEditando(produto.id);
+      setGrupoId(produto.grupo_id ?? null);
       setNome(produto.nome);
       setDescricao(produto.descricao ?? "");
       setPreco(produto.preco.toFixed(2).replace(".", ","));
@@ -127,6 +173,10 @@ export default function ProdutosEstabelecimento() {
   }
 
   function cancelarEdicao() {
+    if (!formularioTemDados) {
+      limparFormulario();
+      return;
+    }
     solicitarConfirmacao(
       "Cancelar edição?",
       "Todas as alterações feitas neste produto serão perdidas.",
@@ -144,6 +194,14 @@ export default function ProdutosEstabelecimento() {
 
   useEffect(() => {
     carregarProdutos();
+    carregarCatalogo()
+      .then((d) => setGrupos(d.grupos))
+      .catch(() =>
+        setFeedback({
+          texto: "Não foi possível carregar os grupos.",
+          erro: true,
+        }),
+      );
   }, []);
 
   async function enviarImagem() {
@@ -173,6 +231,7 @@ export default function ProdutosEstabelecimento() {
 
   function limparFormulario() {
     setProdutoEditando(null);
+    setGrupoId(null);
     setNome("");
     setDescricao("");
     setPreco("");
@@ -198,75 +257,128 @@ export default function ProdutosEstabelecimento() {
 
   async function salvarProduto(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    if (!imagem && !imagemUrl) {
-      alert("Adicione uma imagem ao produto antes de salvar.");
+    if (salvando) return;
+    if (!imagem && !imagemUrl?.trim()) {
+      setFeedback({
+        texto: "Adicione uma foto ao produto antes de salvar.",
+        erro: true,
+      });
       return;
     }
-
+    if (produtoEditando && !formularioTemDados) {
+      limparFormulario();
+      setFeedback({ texto: "Nenhuma alteração necessária.", erro: false });
+      return;
+    }
+    if (!nome.trim()) {
+      setFeedback({ texto: "Informe o nome do produto.", erro: true });
+      return;
+    }
     const precoNumerico = Number(preco.replace(",", "."));
-
-    if (Number.isNaN(precoNumerico) || precoNumerico <= 0) {
-      alert("Informe um preço válido.");
+    if (!Number.isFinite(precoNumerico) || precoNumerico <= 0) {
+      setFeedback({ texto: "Informe um preço válido.", erro: true });
       return;
     }
-
-    const url = produtoEditando
-      ? `http://127.0.0.1:8000/api/produtos/${produtoEditando}`
-      : "http://127.0.0.1:8000/api/produtos";
-
-    const metodo = produtoEditando ? "PUT" : "POST";
-
-    const imagemDoProduto = await enviarImagem();
-
-    const resposta = await fetch(url, {
-      method: metodo,
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        nome,
-        descricao,
-        preco: precoNumerico,
-        imagem_url: imagemDoProduto,
-      }),
-    });
-
-    if (resposta.ok) {
-      setNome("");
-      setDescricao("");
-      setPreco("");
-      setImagem(null);
-      setImagemUrl(null);
-      setPreviewImagem(null);
-      setProdutoEditando(null);
-      setInputImagemKey((valor) => valor + 1);
-
+    setSalvando(true);
+    try {
+      const imagemDoProduto = await enviarImagem();
+      if (!imagemDoProduto?.trim())
+        throw new Error("Adicione uma foto ao produto antes de salvar.");
+      const resposta = await fetch(
+        produtoEditando
+          ? `http://127.0.0.1:8000/api/produtos/${produtoEditando}`
+          : "http://127.0.0.1:8000/api/produtos",
+        {
+          method: produtoEditando ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nome: nome.trim(),
+            descricao,
+            preco: precoNumerico,
+            imagem_url: imagemDoProduto,
+            grupo_id: grupoId,
+          }),
+        },
+      );
+      const dados = await resposta.json().catch(() => null);
+      if (!resposta.ok)
+        throw new Error(
+          typeof dados?.detail === "string"
+            ? dados.detail
+            : "Não foi possível salvar o produto.",
+        );
+      setFeedback({
+        texto: produtoEditando
+          ? "Produto editado com sucesso!"
+          : "Produto cadastrado com sucesso!",
+        erro: false,
+      });
+      limparFormulario();
       carregarProdutos();
+    } catch (e) {
+      setFeedback({
+        texto: e instanceof Error ? e.message : "Falha ao salvar produto.",
+        erro: true,
+      });
+    } finally {
+      setSalvando(false);
     }
   }
 
-  const formularioTemDados =
-    nome.trim() !== "" ||
-    descricao.trim() !== "" ||
-    preco.trim() !== "" ||
-    imagem !== null ||
-    imagemUrl !== null;
-
   const produtoEmEdicao = produtos.find(
     (produto) => produto.id === produtoEditando,
+  );
+  const formularioTemDados = produtoEmEdicao
+    ? nome !== produtoEmEdicao.nome ||
+      descricao !== (produtoEmEdicao.descricao ?? "") ||
+      Number(preco.replace(",", ".")) !== produtoEmEdicao.preco ||
+      imagem !== null ||
+      imagemUrl !== produtoEmEdicao.imagem_url ||
+      grupoId !== (produtoEmEdicao.grupo_id ?? null)
+    : Boolean(
+        nome.trim() ||
+        descricao.trim() ||
+        preco.trim() ||
+        imagem ||
+        imagemUrl ||
+        grupoId !== null,
+      );
+  const filtrados = produtos.filter(
+    (p) =>
+      (!busca.trim() || normalizar(p.nome).includes(normalizar(busca))) &&
+      (!filtroGrupo ||
+        (filtroGrupo === "sem"
+          ? p.grupo_id == null
+          : String(p.grupo_id) === filtroGrupo)),
   );
 
   const produtoEmEdicaoInativo = produtoEmEdicao && !produtoEmEdicao.ativo;
 
   return (
-    <main className="min-h-screen bg-gray-100 p-8">
+    <main className="min-h-screen bg-gray-100 p-4 sm:p-8">
+      {feedback && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-[70] rounded-xl px-5 py-4 text-white shadow-xl ${feedback.erro ? "bg-red-700" : "bg-green-700"}`}
+        >
+          {feedback.texto}
+        </div>
+      )}
       <div className="mx-auto max-w-6xl">
-        <h1 className="mb-8 text-3xl font-bold text-gray-900">Produtos</h1>
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-3xl font-bold text-gray-900">Produtos</h1>
+          <Link
+            href="/estabelecimento/catalogo"
+            className="rounded-xl border bg-white px-4 py-3 font-semibold text-red-600"
+          >
+            Grupos, adicionais e identidade
+          </Link>
+        </div>
 
         <div className="grid gap-8 lg:grid-cols-2">
           <section
             ref={formularioRef}
-            className="rounded-xl bg-white p-6 shadow-sm"
+            className="h-fit self-start rounded-xl bg-white p-6 shadow-sm lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
           >
             <h2 className="mb-5 text-xl font-bold text-gray-900">
               {produtoEditando ? "Editar produto" : "Cadastrar produto"}
@@ -284,6 +396,23 @@ export default function ProdutosEstabelecimento() {
             )}
 
             <form onSubmit={salvarProduto} className="space-y-4">
+              <label className="block text-sm font-medium text-gray-700">
+                Grupo do produto
+                <select
+                  value={grupoId ?? ""}
+                  onChange={(e) =>
+                    setGrupoId(e.target.value ? Number(e.target.value) : null)
+                  }
+                  className="mt-1 block w-full rounded-lg border border-gray-300 bg-white p-2 text-gray-900"
+                >
+                  <option value="">Sem grupo</option>
+                  {grupos.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700">
                   Nome
@@ -311,7 +440,7 @@ export default function ProdutosEstabelecimento() {
 
               <div>
                 <label className="mb-2 block text-sm font-medium text-gray-700">
-                  Foto do produto
+                  Foto do produto <span className="text-red-600">*</span>
                 </label>
 
                 <input
@@ -465,12 +594,21 @@ export default function ProdutosEstabelecimento() {
                 </div>
               </div>
 
+              {!imagem && !imagemUrl?.trim() && (
+                <p className="text-sm text-gray-600">
+                  Adicione uma foto para salvar o produto.
+                </p>
+              )}
               <button
                 type="submit"
-                disabled={!imagem && !imagemUrl}
+                disabled={salvando || (!imagem && !imagemUrl?.trim())}
                 className="w-full cursor-pointer rounded-lg bg-red-600 py-3 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {produtoEditando ? "Salvar alterações" : "Cadastrar produto"}
+                {salvando
+                  ? "Salvando..."
+                  : produtoEditando
+                    ? "Salvar alterações"
+                    : "Cadastrar produto"}
               </button>
 
               {produtoEditando && (
@@ -500,8 +638,34 @@ export default function ProdutosEstabelecimento() {
               Produtos cadastrados
             </h2>
 
+            <div className="mb-5 flex flex-wrap gap-2">
+              <input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar produto"
+                aria-label="Buscar produto"
+                className="min-w-0 flex-1 rounded-lg border border-gray-300 p-2 text-gray-900"
+              />
+              <select
+                value={filtroGrupo}
+                onChange={(e) => setFiltroGrupo(e.target.value)}
+                aria-label="Filtrar grupo"
+                className="rounded-lg border border-gray-300 bg-white p-2 text-gray-900"
+              >
+                <option value="">Todos os grupos</option>
+                <option value="sem">Sem grupo</option>
+                {grupos.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
-              {produtos.map((produto) => (
+              {!filtrados.length && (
+                <p className="text-gray-500">Nenhum produto encontrado.</p>
+              )}
+              {filtrados.map((produto) => (
                 <div
                   key={produto.id}
                   className="border-b border-gray-200 py-5 first:pt-0 last:border-b-0 last:pb-0"
@@ -526,6 +690,9 @@ export default function ProdutosEstabelecimento() {
                         {produto.nome}
                       </h3>
 
+                      <p className="mt-1 text-xs font-semibold text-red-600">
+                        {produto.grupo_nome || "Sem grupo"}
+                      </p>
                       <p className="mt-1 break-words text-sm text-gray-500">
                         {produto.descricao || "Sem descrição"}
                       </p>

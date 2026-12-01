@@ -24,3 +24,6 @@ body {
 .animate-pedido-entrando {
   animation: pedidoEntrando 1s cubic-bezier(0.22, 1, 0.36, 1);
 }
+@keyframes iziCartBag {0%{opacity:0;transform:translateY(14px) scale(.75)} 25%{opacity:1;transform:translateY(0) scale(1.1)} 75%{opacity:1;transform:translateY(-4px) scale(1)} 100%{opacity:0;transform:translateY(-24px) scale(.95)}}
+.izi-cart-bag{animation:iziCartBag .85s ease-out both}
+@media(prefers-reduced-motion:reduce){.izi-cart-bag,.animate-pedido-entrando{animation:none!important}html{scroll-behavior:auto!important}}

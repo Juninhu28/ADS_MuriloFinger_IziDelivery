@@ -42,13 +42,18 @@ function Painel({ children }: { children: React.ReactNode }) {
       titulo: "Produtos",
       icone: "📦",
     },
+    { href: "/estabelecimento/catalogo", titulo: "Configurações", icone: "⚙" },
   ];
 
   return (
     <div className="min-h-screen bg-gray-100 lg:flex">
       <aside className="border-b border-gray-200 bg-white lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:self-start lg:overflow-y-auto lg:border-b-0 lg:border-r">
         <div className="p-5">
-          <h1 className="text-2xl font-bold text-red-600">iziDelivery</h1>
+          <img
+            src="/logo-principal.png"
+            alt="iziDelivery"
+            className="h-auto w-full max-w-[190px] object-contain"
+          />
 
           <p className="mt-1 text-xs text-gray-400">
             Painel do estabelecimento

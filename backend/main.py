@@ -217,9 +217,7 @@ def enviar_push_cliente(
                 )
             except WebPushException as erro:
                 status_code = (
-                    erro.response.status_code
-                    if erro.response is not None
-                    else None
+                    erro.response.status_code if erro.response is not None else None
                 )
 
                 if status_code in (404, 410):
@@ -231,9 +229,7 @@ def enviar_push_cliente(
                     )
 
         if inscricoes_invalidas:
-            marcadores = ", ".join(
-                ["%s"] * len(inscricoes_invalidas)
-            )
+            marcadores = ", ".join(["%s"] * len(inscricoes_invalidas))
 
             cursor.execute(
                 f"""
@@ -251,8 +247,8 @@ def enviar_push_cliente(
         conexao.close()
 
 
-
 class ProdutoNovo(BaseModel):
+    grupo_id: int | None = None
     nome: str = Field(min_length=1, max_length=150)
     descricao: str | None = None
     preco: float = Field(gt=0)
@@ -260,6 +256,7 @@ class ProdutoNovo(BaseModel):
 
 
 class ProdutoEdicao(BaseModel):
+    grupo_id: int | None = None
     nome: str = Field(min_length=1, max_length=150)
     descricao: str | None = None
     preco: float = Field(gt=0)
@@ -273,7 +270,7 @@ class ProdutoStatus(BaseModel):
 class ItemPedidoNovo(BaseModel):
     produto_id: int
     quantidade: int = Field(gt=0)
-    observacao: str | None = None
+    observacao: str | None = Field(default=None, max_length=500)
 
 
 def normalizar_telefone(telefone: str) -> str:
@@ -428,7 +425,6 @@ class UsuarioEstabelecimentoCadastro(BaseModel):
 class UsuarioEstabelecimentoLogin(BaseModel):
     email: str
     senha: str
-
 
 
 def hash_token_carrinho(token: str):
@@ -607,24 +603,18 @@ def obter_estado_carrinho_colaborativo(
 
     itens = cursor.fetchall()
 
-    participante_atual["eh_criador"] = bool(
-        participante_atual["eh_criador"]
-    )
+    participante_atual["eh_criador"] = bool(participante_atual["eh_criador"])
 
     for participante in participantes:
         participante["eh_criador"] = bool(participante["eh_criador"])
 
     for item in itens:
-        item["participante_eh_criador"] = bool(
-            item["participante_eh_criador"]
-        )
+        item["participante_eh_criador"] = bool(item["participante_eh_criador"])
 
     total = sum(float(item["subtotal"]) for item in itens)
     total_participantes = len(participantes)
     concluidos = sum(
-        1
-        for participante in participantes
-        if participante["status"] == "Concluido"
+        1 for participante in participantes if participante["status"] == "Concluido"
     )
 
     return {
@@ -642,8 +632,7 @@ def obter_estado_carrinho_colaborativo(
         "concluidos": concluidos,
         "total_participantes": total_participantes,
         "todos_concluidos": (
-            total_participantes > 0
-            and concluidos == total_participantes
+            total_participantes > 0 and concluidos == total_participantes
         ),
     }
 
@@ -659,8 +648,7 @@ def validar_participante_pode_editar(carrinho, participante):
         raise HTTPException(
             status_code=400,
             detail=(
-                "Você já concluiu sua participação e seus itens "
-                "estão bloqueados."
+                "Você já concluiu sua participação e seus itens " "estão bloqueados."
             ),
         )
 
@@ -692,9 +680,7 @@ def inserir_item_colaborativo(
         )
 
     observacao_normalizada = (
-        observacao.strip()
-        if observacao and observacao.strip()
-        else None
+        observacao.strip() if observacao and observacao.strip() else None
     )
 
     cursor.execute(
@@ -788,9 +774,7 @@ def obter_chave_publica_push():
 
 @app.post("/api/notificacoes/inscricoes", status_code=201)
 def salvar_inscricao_push(dados: InscricaoPushNova):
-    endpoint_hash = hashlib.sha256(
-        dados.endpoint.encode("utf-8")
-    ).hexdigest()
+    endpoint_hash = hashlib.sha256(dados.endpoint.encode("utf-8")).hexdigest()
 
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
@@ -853,9 +837,7 @@ def salvar_inscricao_push(dados: InscricaoPushNova):
 
 @app.post("/api/notificacoes/inscricoes/remover")
 def remover_inscricao_push(dados: InscricaoPushRemocao):
-    endpoint_hash = hashlib.sha256(
-        dados.endpoint.encode("utf-8")
-    ).hexdigest()
+    endpoint_hash = hashlib.sha256(dados.endpoint.encode("utf-8")).hexdigest()
 
     conexao = conectar_banco()
     cursor = conexao.cursor()
@@ -896,7 +878,6 @@ async def websocket_pedidos(websocket: WebSocket):
 
     except WebSocketDisconnect:
         gerenciador_pedidos.desconectar(websocket)
-
 
 
 @app.post("/api/carrinhos-colaborativos", status_code=201)
@@ -1619,7 +1600,9 @@ async def sair_carrinho_colaborativo(
         conexao.close()
 
 
-@app.delete("/api/carrinhos-colaborativos/sessoes/{sessao_token}/participantes/{participante_id}")
+@app.delete(
+    "/api/carrinhos-colaborativos/sessoes/{sessao_token}/participantes/{participante_id}"
+)
 async def remover_participante_carrinho_colaborativo(
     sessao_token: str,
     participante_id: int,
@@ -1895,7 +1878,9 @@ async def iniciar_finalizacao_carrinho_colaborativo(
         conexao.close()
 
 
-@app.post("/api/carrinhos-colaborativos/sessoes/{sessao_token}/finalizar", status_code=201)
+@app.post(
+    "/api/carrinhos-colaborativos/sessoes/{sessao_token}/finalizar", status_code=201
+)
 async def finalizar_carrinho_colaborativo(
     sessao_token: str,
     dados: FinalizacaoCarrinhoColaborativo,
@@ -1999,10 +1984,7 @@ async def finalizar_carrinho_colaborativo(
                 detail="O pedido colaborativo não possui itens.",
             )
 
-        total = sum(
-            item["preco_unitario"] * item["quantidade"]
-            for item in itens
-        )
+        total = sum(item["preco_unitario"] * item["quantidade"] for item in itens)
 
         cursor.execute(
             """
@@ -2124,9 +2106,11 @@ def listar_produtos():
             nome,
             descricao,
             imagem_url,
+            grupo_id,
+            (SELECT nome FROM grupo_produto WHERE id = produto.grupo_id) AS grupo_nome,
             CAST(preco AS DOUBLE) AS preco
         FROM produto
-        WHERE ativo = TRUE
+        WHERE ativo = TRUE AND estabelecimento_id = 1
         ORDER BY nome
         """)
 
@@ -2149,9 +2133,12 @@ def listar_produtos_estabelecimento():
             nome,
             descricao,
             imagem_url,
+            grupo_id,
+            (SELECT nome FROM grupo_produto WHERE id = produto.grupo_id) AS grupo_nome,
             CAST(preco AS DOUBLE) AS preco,
             ativo
         FROM produto
+        WHERE estabelecimento_id = 1
         ORDER BY nome
         """)
 
@@ -2183,8 +2170,12 @@ async def upload_imagem_produto(imagem: UploadFile = File(...)):
     caminho_arquivo = UPLOAD_DIR / nome_arquivo
 
     try:
-        with caminho_arquivo.open("wb") as arquivo:
-            shutil.copyfileobj(imagem.file, arquivo)
+        dados = await imagem.read(8 * 1024 * 1024 + 1)
+        if len(dados) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Imagem deve ter até 8 MB")
+        if not dados:
+            raise HTTPException(status_code=400, detail="Imagem vazia")
+        caminho_arquivo.write_bytes(dados)
     finally:
         await imagem.close()
 
@@ -2193,6 +2184,10 @@ async def upload_imagem_produto(imagem: UploadFile = File(...)):
 
 @app.post("/api/produtos", status_code=201)
 def cadastrar_produto(produto: ProdutoNovo):
+    if not produto.imagem_url or not produto.imagem_url.strip():
+        raise HTTPException(
+            status_code=400, detail="Adicione uma foto ao produto antes de salvar."
+        )
     conexao = conectar_banco()
     cursor = conexao.cursor()
 
@@ -2203,9 +2198,9 @@ def cadastrar_produto(produto: ProdutoNovo):
         nome,
         descricao,
         preco,
-        imagem_url
+        imagem_url, grupo_id
     )
-    VALUES (%s, %s, %s, %s, %s)
+    VALUES (%s, %s, %s, %s, %s, %s)
     """,
         (
             1,
@@ -2213,6 +2208,7 @@ def cadastrar_produto(produto: ProdutoNovo):
             produto.descricao,
             produto.preco,
             produto.imagem_url,
+            produto.grupo_id,
         ),
     )
 
@@ -2787,6 +2783,10 @@ def listar_itens_pedido(pedido_id: int):
 
 @app.put("/api/produtos/{produto_id}")
 def editar_produto(produto_id: int, produto: ProdutoEdicao):
+    if not produto.imagem_url or not produto.imagem_url.strip():
+        raise HTTPException(
+            status_code=400, detail="Adicione uma foto ao produto antes de salvar."
+        )
     conexao = conectar_banco()
     cursor = conexao.cursor()
 
@@ -2796,26 +2796,28 @@ def editar_produto(produto_id: int, produto: ProdutoEdicao):
         SET nome = %s,
             descricao = %s,
             preco = %s,
-            imagem_url = %s
-        WHERE id = %s
+            imagem_url = %s,
+            grupo_id = %s
+        WHERE id = %s AND estabelecimento_id = 1
         """,
         (
             produto.nome,
             produto.descricao,
             produto.preco,
             produto.imagem_url,
+            produto.grupo_id,
             produto_id,
         ),
     )
 
     if cursor.rowcount == 0:
-        cursor.close()
-        conexao.close()
-
-        raise HTTPException(
-            status_code=404,
-            detail="Produto não encontrado",
+        cursor.execute(
+            "SELECT id FROM produto WHERE id=%s AND estabelecimento_id=1", (produto_id,)
         )
+        if cursor.fetchone() is None:
+            cursor.close()
+            conexao.close()
+            raise HTTPException(status_code=404, detail="Produto não encontrado")
 
     conexao.commit()
 
@@ -3391,3 +3393,179 @@ def listar_pedidos_cliente(cliente_id: int):
     conexao.close()
 
     return pedidos
+
+
+# Configuração do catálogo do estabelecimento piloto.
+class IdentidadeEstabelecimento(BaseModel):
+    nome: str = Field(min_length=1, max_length=150)
+    localizacao: str = Field(default="", max_length=150)
+    telefone: str = Field(default="", max_length=20)
+    cnpj: str = Field(default="", max_length=30)
+    logo_url: str | None = Field(default=None, max_length=500)
+    capa_url: str | None = Field(default=None, max_length=500)
+
+
+class GrupoNovo(BaseModel):
+    nome: str = Field(min_length=1, max_length=80)
+
+
+class AdicionalNovo(BaseModel):
+    nome: str = Field(min_length=1, max_length=100)
+    grupo_id: int | None = None
+
+
+@app.get("/api/catalogo/configuracao")
+def obter_configuracao_catalogo():
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT nome, localizacao, telefone, cnpj, logo_url, capa_url FROM estabelecimento WHERE id=1"
+        )
+        identidade = cursor.fetchone()
+        cursor.execute(
+            "SELECT id,nome FROM grupo_produto WHERE estabelecimento_id=1 ORDER BY nome"
+        )
+        grupos = cursor.fetchall()
+        cursor.execute(
+            "SELECT id,nome,grupo_id,ativo FROM adicional_produto WHERE estabelecimento_id=1 ORDER BY nome"
+        )
+        adicionais = cursor.fetchall()
+        return {"identidade": identidade, "grupos": grupos, "adicionais": adicionais}
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.put("/api/estabelecimento/identidade")
+def salvar_identidade(dados: IdentidadeEstabelecimento):
+    for url in (dados.logo_url, dados.capa_url):
+        if url and not re.fullmatch(
+            r"/uploads/produtos/[a-f0-9]{32}\.(jpg|png|webp)", url
+        ):
+            raise HTTPException(status_code=400, detail="Imagem inválida")
+    conexao = conectar_banco()
+    cursor = conexao.cursor()
+    try:
+        cursor.execute(
+            "UPDATE estabelecimento SET nome=%s,localizacao=%s,telefone=%s,cnpj=%s,logo_url=%s,capa_url=%s WHERE id=1",
+            (
+                dados.nome.strip(),
+                dados.localizacao.strip(),
+                dados.telefone,
+                dados.cnpj,
+                dados.logo_url,
+                dados.capa_url,
+            ),
+        )
+        conexao.commit()
+        return {"ok": True}
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/estabelecimento/grupos", status_code=201)
+def cadastrar_grupo(dados: GrupoNovo):
+    nome = dados.nome.strip()
+    if not nome:
+        raise HTTPException(status_code=400, detail="Informe o nome do grupo")
+    conexao = conectar_banco()
+    cursor = conexao.cursor()
+    try:
+        cursor.execute(
+            "SELECT id FROM grupo_produto WHERE estabelecimento_id=1 AND nome=%s",
+            (nome,),
+        )
+        if cursor.fetchone():
+            raise HTTPException(status_code=409, detail="Grupo já cadastrado")
+        cursor.execute(
+            "INSERT INTO grupo_produto (estabelecimento_id,nome) VALUES (1,%s)", (nome,)
+        )
+        conexao.commit()
+        return {"id": cursor.lastrowid, "nome": nome}
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.post("/api/estabelecimento/adicionais", status_code=201)
+def cadastrar_adicional(dados: AdicionalNovo):
+    nome = dados.nome.strip()
+    if not nome:
+        raise HTTPException(status_code=400, detail="Informe o nome do adicional")
+    conexao = conectar_banco()
+    cursor = conexao.cursor()
+    try:
+        if dados.grupo_id is not None:
+            cursor.execute(
+                "SELECT id FROM grupo_produto WHERE id=%s AND estabelecimento_id=1",
+                (dados.grupo_id,),
+            )
+            if not cursor.fetchone():
+                raise HTTPException(status_code=400, detail="Grupo inválido")
+        cursor.execute(
+            "SELECT id FROM adicional_produto WHERE estabelecimento_id=1 AND nome=%s AND grupo_id <=> %s",
+            (nome, dados.grupo_id),
+        )
+        if cursor.fetchone():
+            raise HTTPException(
+                status_code=409, detail="Adicional já cadastrado neste grupo"
+            )
+        cursor.execute(
+            "INSERT INTO adicional_produto (estabelecimento_id,nome,grupo_id) VALUES (1,%s,%s)",
+            (nome, dados.grupo_id),
+        )
+        conexao.commit()
+        return {"id": cursor.lastrowid}
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.patch("/api/estabelecimento/adicionais/{adicional_id}")
+def alterar_adicional(adicional_id: int, dados: ProdutoStatus):
+    conexao = conectar_banco()
+    cursor = conexao.cursor()
+    try:
+        cursor.execute(
+            "UPDATE adicional_produto SET ativo=%s WHERE id=%s AND estabelecimento_id=1",
+            (dados.ativo, adicional_id),
+        )
+        conexao.commit()
+        return {"ok": True}
+    finally:
+        cursor.close()
+        conexao.close()
+
+
+@app.get("/api/clientes/{cliente_id}/meus-pedidos")
+def meus_pedidos_cliente(cliente_id: int, telefone: str):
+    # Identificação por telefone, compatível com o fluxo demonstrativo atual.
+    # Não equivale a autenticação forte: em produção usar sessão verificada por OTP.
+    telefone_normalizado = normalizar_telefone(telefone)
+    conexao = conectar_banco()
+    cursor = conexao.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT id FROM cliente WHERE id = %s AND telefone = %s",
+            (cliente_id, telefone_normalizado),
+        )
+        if cursor.fetchone() is None:
+            raise HTTPException(
+                status_code=403, detail="Identificação do cliente inválida."
+            )
+        cursor.execute(
+            """
+            SELECT id, status, tipo_entrega, forma_pagamento,
+                   CAST(total AS DOUBLE) AS total, criado_em
+            FROM pedido
+            WHERE cliente_id = %s AND estabelecimento_id = 1
+            ORDER BY criado_em DESC, id DESC
+        """,
+            (cliente_id,),
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conexao.close()
