@@ -1,5 +1,7 @@
 "use client";
 
+import "./mobile.css";
+
 import DetalhesItem from "./DetalhesItem";
 
 import { useEffect, useRef, useState } from "react";
@@ -112,7 +114,7 @@ type PedidoCriado = {
   id: number;
   status: string;
   tipo_entrega: TipoEntrega;
-  forma_pagamento: FormaPagamento;
+  forma_pagamento: FormaPagamento | null;
   total: number;
   motivo_status: string | null;
 };
@@ -213,41 +215,12 @@ export default function Home() {
   const [carregandoHistorico, setCarregandoHistorico] = useState(false);
   const [erroHistorico, setErroHistorico] = useState("");
   const [recarregarHistorico, setRecarregarHistorico] = useState(0);
-  useEffect(() => {
-    if (!historicoAberto || !clienteLogado || !clienteId || !telefone) return;
-    const controller = new AbortController();
-    setCarregandoHistorico(true);
-    setErroHistorico("");
-    setHistoricoCliente([]);
-    fetch(
-      `${API_URL}/api/clientes/${clienteId}/meus-pedidos?telefone=${encodeURIComponent(telefone)}`,
-      { signal: controller.signal, cache: "no-store" },
-    )
-      .then(async (r) => {
-        if (!r.ok) throw new Error("Não foi possível consultar seus pedidos.");
-        return r.json();
-      })
-      .then((d) => {
-        if (!controller.signal.aborted)
-          setHistoricoCliente(Array.isArray(d) ? d : []);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setErroHistorico(
-            "Não foi possível consultar seus pedidos. Tente novamente.",
-          );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setCarregandoHistorico(false);
-      });
-    return () => controller.abort();
-  }, [
-    historicoAberto,
-    clienteLogado,
-    clienteId,
-    telefone,
-    recarregarHistorico,
-  ]);
+  const historicoRef = useRef<PedidoHistoricoCliente[]>([]);
+  const atualizarPedidosRef = useRef<() => void>(() => {});
+  const pedidoSelecionadoRef = useRef<PedidoCriado | null>(null);
+  const requisicaoAcompanhamentoRef = useRef(0);
+  const enderecoPedidoRef = useRef<{ id: number; endereco: Endereco } | null>(null);
+
   function abrirMeusPedidos() {
     setMenuContaAberto(false);
     if (!clienteLogado || !clienteId) {
@@ -269,9 +242,25 @@ export default function Home() {
   const [editarPerfilAberto, setEditarPerfilAberto] = useState(false);
   const [nomePerfil, setNomePerfil] = useState("");
   const [checkoutAberto, setCheckoutAberto] = useState(false);
+  const [sacolaMobileAberta, setSacolaMobileAberta] = useState(false);
+  useEffect(() => {
+    if (checkoutAberto) setSacolaMobileAberta(false);
+  }, [checkoutAberto]);
+  useEffect(() => {
+    if (!sacolaMobileAberta) return;
+    const fechar = (evento: KeyboardEvent) => {
+      if (evento.key === "Escape") setSacolaMobileAberta(false);
+    };
+    window.addEventListener("keydown", fechar);
+    return () => window.removeEventListener("keydown", fechar);
+  }, [sacolaMobileAberta]);
+
   const [etapaCheckout, setEtapaCheckout] =
     useState<EtapaCheckout>("identificacao");
   const [pedidoCriado, setPedidoCriado] = useState<PedidoCriado | null>(null);
+  const pedidosAtivos = historicoCliente.filter(p => !pedidoFinalizado(p.status));
+  useEffect(() => { pedidoSelecionadoRef.current = pedidoCriado; }, [pedidoCriado]);
+
   const [notificacaoPedido, setNotificacaoPedido] =
     useState<NotificacaoPedido>(null);
   const [notificacoesSuportadas, setNotificacoesSuportadas] = useState(false);
@@ -342,8 +331,6 @@ export default function Home() {
       setNomeCliente(cliente.nome);
       setTelefone(cliente.telefone);
       setClienteLogado(true);
-
-      void recuperarPedidoSalvoDoCliente(cliente.id);
       void recuperarCarrinhoColaborativoDoCriador(cliente.id);
     } catch {
       localStorage.removeItem("izidelivery_cliente");
@@ -400,52 +387,22 @@ export default function Home() {
     setPermissaoNotificacoes(Notification.permission);
   }, []);
 
-  useEffect(() => {
-    if (!pedidoCriado || !clienteId) {
-      return;
-    }
 
-    localStorage.setItem(
-      "izidelivery_pedido_atual",
-      JSON.stringify(pedidoCriado),
-    );
-
-    localStorage.setItem("izidelivery_pedido_cliente_id", String(clienteId));
-  }, [pedidoCriado, clienteId]);
 
   useEffect(() => {
-    if (!clienteLogado || !clienteId || !pedidoCriado) {
-      return;
-    }
-
-    let cancelado = false;
-
-    fetch(
-      `${API_URL}/api/clientes/${clienteId}/pedidos/${pedidoCriado.id}/acompanhamento`,
-    )
-      .then(async (resposta) => {
-        if (!resposta.ok) {
-          return null;
+    if (!clienteLogado || !clienteId || !pedidoCriado) return;
+    const id = pedidoCriado.id;
+    const controller = new AbortController();
+    fetch(`${API_URL}/api/clientes/${clienteId}/pedidos/${id}/acompanhamento`, {
+      cache: "no-store", signal: controller.signal,
+    }).then(async r => r.ok ? r.json() as Promise<PedidoCriado> : null)
+      .then(p => {
+        if (p && !controller.signal.aborted) {
+          setPedidoCriado(atual => atual?.id === id ? p : atual);
         }
-
-        return resposta.json();
-      })
-      .then((pedidoAtualizado) => {
-        if (!cancelado && pedidoAtualizado) {
-          setPedidoCriado(pedidoAtualizado);
-        }
-      })
-      .catch((erro) => {
-        console.error(
-          "Não foi possível atualizar o acompanhamento do pedido.",
-          erro,
-        );
-      });
-
-    return () => {
-      cancelado = true;
-    };
-  }, [clienteLogado, clienteId, pedidoCriado?.id]);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [clienteLogado, clienteId, pedidoCriado?.id, pedidoCriado?.status]);
 
   useEffect(() => {
     if (
@@ -461,168 +418,130 @@ export default function Home() {
     sincronizarInscricaoPush(clienteId, false);
   }, [clienteLogado, clienteId, notificacoesSuportadas]);
 
+  // IZI: acompanhamento por cliente, nao por localStorage
   useEffect(() => {
-    if (!pedidoCriado || typeof window === "undefined") {
-      return;
-    }
-
-    const parametros = new URLSearchParams(window.location.search);
-    const pedidoUrl = Number(parametros.get("acompanharPedido"));
-
-    if (pedidoUrl !== pedidoCriado.id) {
-      return;
-    }
-
-    setEtapaCheckout("pedido_enviado");
-    setCheckoutAberto(true);
-
-    window.history.replaceState({}, "", window.location.pathname);
-  }, [pedidoCriado?.id]);
-
-  useEffect(() => {
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
-      return;
-    }
-
-    async function tratarMensagemServiceWorker(evento: MessageEvent) {
-      if (evento.data?.tipo !== "abrir_acompanhamento_pedido") {
-        return;
-      }
-
-      const pedidoId = Number(evento.data?.pedido_id);
-
-      if (!Number.isFinite(pedidoId) || pedidoId <= 0) {
-        return;
-      }
-
-      window.history.replaceState({}, "", `/?acompanharPedido=${pedidoId}`);
-
-      if (!clienteLogado || !clienteId) {
-        abrirLoginCabecalho();
-        return;
-      }
-
-      let pedidoAtual = pedidoCriado;
-
-      if (!pedidoAtual || pedidoAtual.id !== pedidoId) {
-        pedidoAtual = await recuperarPedidoSalvoDoCliente(clienteId);
-      }
-
-      if (!pedidoAtual || pedidoAtual.id !== pedidoId) {
-        return;
-      }
-
-      setEtapaCheckout("pedido_enviado");
-      setCheckoutAberto(true);
-
-      window.history.replaceState({}, "", window.location.pathname);
-    }
-
-    navigator.serviceWorker.addEventListener(
-      "message",
-      tratarMensagemServiceWorker,
-    );
-
-    return () => {
-      navigator.serviceWorker.removeEventListener(
-        "message",
-        tratarMensagemServiceWorker,
-      );
-    };
-  }, [clienteLogado, clienteId, pedidoCriado?.id]);
-
-  useEffect(() => {
-    if (!pedidoCriado) {
-      return;
-    }
-
-    const pedidoAtual = pedidoCriado;
-
-    let websocket: WebSocket | null = null;
-    let tentativaReconexao: ReturnType<typeof setTimeout> | undefined;
-
+    if (!clienteLogado || !clienteId || !telefone) return;
     let ativo = true;
+    let controller: AbortController | undefined;
+    let carregou = false;
+    let websocket: WebSocket | null = null;
+    let reconectar: ReturnType<typeof setTimeout> | undefined;
+
+    async function atualizar() {
+      if (!ativo) return;
+      controller?.abort();
+      const requisicao = new AbortController();
+      controller = requisicao;
+      if (!carregou) setCarregandoHistorico(true);
+      try {
+        const resposta = await fetch(
+          `${API_URL}/api/clientes/${clienteId}/meus-pedidos?telefone=${encodeURIComponent(telefone)}`,
+          { cache: "no-store", signal: requisicao.signal },
+        );
+        if (!resposta.ok) throw new Error("Não foi possível consultar seus pedidos.");
+        const dados: PedidoHistoricoCliente[] = await resposta.json();
+        if (!Array.isArray(dados)) throw new Error("Resposta inválida.");
+        if (!ativo || requisicao.signal.aborted) return;
+        carregou = true;
+        historicoRef.current = dados;
+        setHistoricoCliente(dados);
+        setErroHistorico("");
+        setPedidoCriado(atual => {
+          if (atual) {
+            const encontrado = dados.find(p => p.id === atual.id);
+            if (!encontrado) return atual;
+            return { ...atual, status: encontrado.status, total: Number(encontrado.total) };
+          }
+          const primeiro = dados.find(p => !pedidoFinalizado(p.status));
+          return primeiro ? converterPedidoHistorico(primeiro) : null;
+        });
+      } catch {
+        if (ativo && !requisicao.signal.aborted && !carregou) {
+          setErroHistorico("Não foi possível consultar seus pedidos. Tente novamente.");
+        }
+      } finally {
+        if (ativo && !requisicao.signal.aborted) setCarregandoHistorico(false);
+      }
+    }
+    atualizarPedidosRef.current = () => { void atualizar(); };
 
     function conectar() {
+      if (!ativo) return;
       websocket = new WebSocket(`${WS_URL}/ws/pedidos`);
-
+      websocket.onopen = () => { void atualizar(); };
       websocket.onmessage = (evento) => {
-        const mensagem = JSON.parse(evento.data);
-
-        if (
-          mensagem.tipo !== "status_pedido_atualizado" ||
-          mensagem.pedido_id !== pedidoAtual.id
-        ) {
-          return;
-        }
-
-        const novoStatus = mensagem.status;
-        const motivo = mensagem.motivo ?? null;
-
-        setPedidoCriado((pedidoEstadoAtual) => {
-          if (
-            !pedidoEstadoAtual ||
-            pedidoEstadoAtual.id !== mensagem.pedido_id
-          ) {
-            return pedidoEstadoAtual;
-          }
-
-          return {
-            ...pedidoEstadoAtual,
-            status: novoStatus,
-            motivo_status: motivo,
-          };
-        });
-
-        const detalhes = detalhesStatusPedido(
-          novoStatus,
-          pedidoAtual.tipo_entrega,
-          motivo,
-        );
-
-        setNotificacaoPedido({
-          titulo: detalhes.titulo,
-          descricao: detalhes.descricao,
-          status: novoStatus,
-          tipo: ["Recusado", "Cancelado"].includes(novoStatus)
-            ? "negativo"
-            : "sucesso",
-        });
-
-        if (timerNotificacaoPedido.current) {
-          clearTimeout(timerNotificacaoPedido.current);
-        }
-
-        timerNotificacaoPedido.current = setTimeout(() => {
-          setNotificacaoPedido(null);
-        }, 3500);
+        try {
+          const mensagem = JSON.parse(evento.data);
+          if (!ativo || mensagem.tipo !== "status_pedido_atualizado") return;
+          const id = Number(mensagem.pedido_id);
+          const novoStatus = mensagem.status;
+          if (typeof novoStatus !== "string") return;
+          const selecionado = pedidoSelecionadoRef.current;
+          const meuPedido = historicoRef.current.find(p => p.id === id);
+          if (!meuPedido && selecionado?.id !== id) return;
+          const motivo = mensagem.motivo ?? null;
+          setHistoricoCliente(atual => atual.map(p => p.id === id ? { ...p, status: novoStatus } : p));
+          historicoRef.current = historicoRef.current.map(p => p.id === id ? { ...p, status: novoStatus } : p);
+          setPedidoCriado(atual => atual?.id === id ? { ...atual, status: novoStatus, motivo_status: motivo } : atual);
+          const tipo = meuPedido?.tipo_entrega === "Retirada" || (!meuPedido && selecionado?.tipo_entrega === "Retirada") ? "Retirada" : "Entrega";
+          const detalhes = detalhesStatusPedido(novoStatus, tipo, motivo);
+          setNotificacaoPedido({ titulo: `#${id} · ${detalhes.titulo}`, descricao: detalhes.descricao, status: novoStatus, tipo: ["Recusado", "Cancelado"].includes(novoStatus) ? "negativo" : "sucesso" });
+          if (timerNotificacaoPedido.current) clearTimeout(timerNotificacaoPedido.current);
+          timerNotificacaoPedido.current = setTimeout(() => setNotificacaoPedido(null), 3500);
+          void atualizar();
+        } catch { /* uma mensagem inválida não interrompe a conexão */ }
       };
-
-      websocket.onclose = () => {
-        if (!ativo) {
-          return;
-        }
-
-        tentativaReconexao = setTimeout(conectar, 2000);
-      };
+      websocket.onclose = () => { if (ativo) reconectar = setTimeout(conectar, 2000); };
     }
-
+    void atualizar();
     conectar();
-
+    // Recupera alterações perdidas durante suspensão, troca de rede ou reconexão.
+    const intervalo = setInterval(() => { void atualizar(); }, 5000);
+    const aoVoltar = () => { if (!document.hidden) void atualizar(); };
+    window.addEventListener("focus", aoVoltar);
+    document.addEventListener("visibilitychange", aoVoltar);
     return () => {
       ativo = false;
-
+      controller?.abort();
+      atualizarPedidosRef.current = () => {};
       websocket?.close();
-
-      if (tentativaReconexao) {
-        clearTimeout(tentativaReconexao);
-      }
-
-      if (timerNotificacaoPedido.current) {
-        clearTimeout(timerNotificacaoPedido.current);
-      }
+      if (reconectar) clearTimeout(reconectar);
+      if (timerNotificacaoPedido.current) clearTimeout(timerNotificacaoPedido.current);
+      clearInterval(intervalo);
+      window.removeEventListener("focus", aoVoltar);
+      document.removeEventListener("visibilitychange", aoVoltar);
     };
-  }, [pedidoCriado?.id, pedidoCriado?.tipo_entrega]);
+  }, [clienteLogado, clienteId, telefone]);
+
+  useEffect(() => {
+    if (historicoAberto) atualizarPedidosRef.current();
+  }, [historicoAberto, recarregarHistorico]);
+
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("acompanharPedido"));
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    if (clienteLogado && clienteId) {
+      void abrirPedidoEspecifico(id);
+    } else if (!localStorage.getItem("izidelivery_cliente")) {
+      abrirLoginCabecalho();
+    }
+  }, [clienteLogado, clienteId]);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    function tratarMensagem(evento: MessageEvent) {
+      if (evento.data?.tipo !== "abrir_acompanhamento_pedido") return;
+      const id = Number(evento.data.pedido_id);
+      if (!Number.isSafeInteger(id) || id <= 0) return;
+      const url = new URL(window.location.href);
+      url.searchParams.set("acompanharPedido", String(id));
+      window.history.replaceState({}, "", url);
+      if (clienteLogado && clienteId) void abrirPedidoEspecifico(id);
+      else abrirLoginCabecalho();
+    }
+    navigator.serviceWorker.addEventListener("message", tratarMensagem);
+    return () => navigator.serviceWorker.removeEventListener("message", tratarMensagem);
+  }, [clienteLogado, clienteId, telefone]);
 
   useEffect(() => {
     if (
@@ -949,52 +868,59 @@ export default function Home() {
     setClienteLogado(true);
   }
 
-  async function recuperarPedidoSalvoDoCliente(idCliente: number) {
-    const pedidoSalvo = localStorage.getItem("izidelivery_pedido_atual");
-    const clientePedidoSalvo = Number(
-      localStorage.getItem("izidelivery_pedido_cliente_id"),
-    );
+  function converterPedidoHistorico(p: PedidoHistoricoCliente): PedidoCriado {
+    return {
+      id: p.id, status: p.status,
+      tipo_entrega: p.tipo_entrega === "Retirada" ? "Retirada" : "Entrega",
+      forma_pagamento: p.forma_pagamento === "Pix" || p.forma_pagamento === "Dinheiro" ? p.forma_pagamento : null,
+      total: Number(p.total), motivo_status: null,
+    };
+  }
 
-    if (
-      !pedidoSalvo ||
-      !Number.isFinite(clientePedidoSalvo) ||
-      clientePedidoSalvo !== idCliente
-    ) {
-      setPedidoCriado(null);
-      return null;
-    }
-
+  async function abrirPedidoEspecifico(id: number) {
+    if (!clienteLogado || !clienteId || !telefone) { abrirLoginCabecalho(); return; }
+    const idCliente = clienteId;
+    const numeroRequisicao = ++requisicaoAcompanhamentoRef.current;
+    const sessaoValida = () => {
+      try {
+        const sessao = JSON.parse(localStorage.getItem("izidelivery_cliente") || "null");
+        return numeroRequisicao === requisicaoAcompanhamentoRef.current && sessao?.id === idCliente;
+      } catch { return false; }
+    };
     try {
-      const pedidoLocal: PedidoCriado = JSON.parse(pedidoSalvo);
-
-      const resposta = await fetch(
-        `${API_URL}/api/clientes/${idCliente}/pedidos/${pedidoLocal.id}/acompanhamento`,
-      );
-
-      if (!resposta.ok) {
-        if (resposta.status === 404) {
-          localStorage.removeItem("izidelivery_pedido_atual");
-          localStorage.removeItem("izidelivery_pedido_cliente_id");
-        }
-
-        setPedidoCriado(null);
-        return null;
+      // A lista do cliente confirma que o ID da notificação pertence ao cadastro atual.
+      const lista = await fetch(`${API_URL}/api/clientes/${idCliente}/meus-pedidos?telefone=${encodeURIComponent(telefone)}`, { cache: "no-store" });
+      if (!lista.ok) throw new Error("Não foi possível consultar seus pedidos.");
+      const pedidos: PedidoHistoricoCliente[] = await lista.json();
+      if (!sessaoValida()) return;
+      if (!Array.isArray(pedidos) || !pedidos.some(p => p.id === id)) {
+        limparLinkAcompanhamento(id);
+        throw new Error("Este pedido não pertence ao cadastro identificado.");
       }
-
-      const pedidoAtualizado: PedidoCriado = await resposta.json();
-
-      setPedidoCriado(pedidoAtualizado);
-
-      localStorage.setItem(
-        "izidelivery_pedido_atual",
-        JSON.stringify(pedidoAtualizado),
-      );
-
-      return pedidoAtualizado;
+      const resposta = await fetch(`${API_URL}/api/clientes/${idCliente}/pedidos/${id}/acompanhamento`, { cache: "no-store" });
+      if (!resposta.ok) throw new Error("Não foi possível abrir o acompanhamento.");
+      const pedido: PedidoCriado = await resposta.json();
+      if (!sessaoValida()) return;
+      setPedidoCriado(pedido);
+      setHistoricoAberto(false);
+      setMenuContaAberto(false);
+      setSacolaMobileAberta(false);
+      setLoginCabecalhoAberto(false);
+      setCancelamentoClienteAberto(false);
+      setEtapaCheckout("pedido_enviado");
+      setCheckoutAberto(true);
+      limparLinkAcompanhamento(id);
+      atualizarPedidosRef.current();
     } catch (erro) {
-      console.error("Não foi possível recuperar o pedido salvo.", erro);
-      setPedidoCriado(null);
-      return null;
+      if (sessaoValida()) alert(erro instanceof Error ? erro.message : "Não foi possível abrir o pedido. Tente novamente.");
+    }
+  }
+
+  function limparLinkAcompanhamento(id: number) {
+    const url = new URL(window.location.href);
+    if (Number(url.searchParams.get("acompanharPedido")) === id) {
+      url.searchParams.delete("acompanharPedido");
+      window.history.replaceState({}, "", url);
     }
   }
 
@@ -1853,8 +1779,6 @@ export default function Home() {
   ) {
     salvarSessaoCliente(id, nome, telefoneCliente);
 
-    await recuperarPedidoSalvoDoCliente(id);
-
     if (origem === "cabecalho") {
       await recuperarCarrinhoColaborativoDoCriador(id);
       setLoginCabecalhoAberto(false);
@@ -2179,6 +2103,14 @@ export default function Home() {
     }
 
     localStorage.removeItem("izidelivery_cliente");
+    requisicaoAcompanhamentoRef.current += 1;
+    historicoRef.current = [];
+    setHistoricoCliente([]);
+    setHistoricoAberto(false);
+    setErroHistorico("");
+    enderecoPedidoRef.current = null;
+    localStorage.removeItem("izidelivery_pedido_atual");
+    localStorage.removeItem("izidelivery_pedido_cliente_id");
 
     if (carrinhoColaborativo?.eh_criador) {
       ocultarCarrinhoColaborativoDoCriadorAoSair();
@@ -2515,8 +2447,8 @@ export default function Home() {
       const pedido: PedidoCriado = await resposta.json();
       setPedidoCriado(pedido);
 
-      localStorage.setItem("izidelivery_pedido_atual", JSON.stringify(pedido));
-      localStorage.setItem("izidelivery_pedido_cliente_id", String(clienteId));
+      enderecoPedidoRef.current = pedido.tipo_entrega === "Entrega" && enderecoConfirmacao ? { id: pedido.id, endereco: enderecoConfirmacao } : null;
+      atualizarPedidosRef.current();
 
       if (finalizacaoColaborativa) {
         limparCarrinhoColaborativoLocal();
@@ -2547,30 +2479,22 @@ export default function Home() {
   }
 
   function encerrarAcompanhamentoPedido() {
-    localStorage.removeItem("izidelivery_pedido_atual");
-    localStorage.removeItem("izidelivery_pedido_cliente_id");
-
-    if (carrinhoColaborativo || sessaoTokenColaborativa) {
-      limparCarrinhoColaborativoLocal();
-    }
-
     setCheckoutAberto(false);
     setEtapaCheckout("identificacao");
-    setPedidoCriado(null);
-    setTipoEntrega(null);
-    setFormaPagamento(null);
-    setMostrarNovoEndereco(false);
-    setEnderecoSelecionado(null);
+    const proximo = historicoRef.current.find(p => p.id !== pedidoCriado?.id && !pedidoFinalizado(p.status));
+    setPedidoCriado(proximo ? converterPedidoHistorico(proximo) : null);
     setNotificacaoPedido(null);
+    atualizarPedidosRef.current();
   }
 
   function abrirAcompanhamentoPedido() {
-    if (!pedidoCriado) {
+    if (pedidosAtivos.length > 1) { abrirMeusPedidos(); return; }
+    if (pedidosAtivos.length === 1 && pedidosAtivos[0].id !== pedidoCriado?.id) {
+      void abrirPedidoEspecifico(pedidosAtivos[0].id);
       return;
     }
-
-    setEtapaCheckout("pedido_enviado");
-    setCheckoutAberto(true);
+    if (!pedidoCriado) return;
+    void abrirPedidoEspecifico(pedidoCriado.id);
   }
 
   function detalhesStatusPedido(
@@ -2786,7 +2710,7 @@ export default function Home() {
       }
 
       setPedidoCriado((atual) => {
-        if (!atual) {
+        if (!atual || atual.id !== pedidoAtual.id) {
           return atual;
         }
 
@@ -2796,6 +2720,7 @@ export default function Home() {
           motivo_status: motivo,
         };
       });
+      atualizarPedidosRef.current();
 
       setCancelamentoClienteAberto(false);
       setMotivoCancelamentoCliente("");
@@ -2888,7 +2813,7 @@ export default function Home() {
       );
       let atual = secoes[0]?.dataset.categoriaCardapio ?? "";
       for (const secao of secoes) {
-        if (secao.getBoundingClientRect().top <= 150)
+        if (secao.getBoundingClientRect().top <= (window.matchMedia("(max-width: 767px)").matches ? 84 : 150))
           atual = secao.dataset.categoriaCardapio ?? atual;
       }
       setCategoriaAtual(atual);
@@ -2936,9 +2861,20 @@ export default function Home() {
     />
   );
   return (
-    <main className="min-h-screen bg-gray-100">
+    <main className="izi-mobile-page min-h-screen bg-gray-100">
+      {compacto && (
+        <div className="izi-mobile-only izi-mobile-top" aria-label="Navegação do cardápio">
+          {identidade.logo_url ? (
+            <img src={API_URL + identidade.logo_url} alt={identidade.nome} />
+          ) : (
+            <span className="izi-mobile-logo">{identidade.nome.charAt(0)}</span>
+          )}
+          {seletorCategoria}
+          {campoBusca}
+        </div>
+      )}
       <header
-        className={`sticky top-0 z-40 px-4 py-3 transition-colors sm:px-6 ${compacto ? "border-b border-gray-200 bg-white text-gray-900 shadow-sm" : "bg-red-600 text-white"}`}
+        className={`izi-desktop-header sticky top-0 z-40 px-4 py-3 transition-colors sm:px-6 ${compacto ? "border-b border-gray-200 bg-white text-gray-900 shadow-sm" : "bg-red-600 text-white"}`}
       >
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-6">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
@@ -3101,7 +3037,7 @@ export default function Home() {
 
       <div
         ref={topoVitrine}
-        className="bg-gradient-to-b from-red-600 from-35% to-gray-100 to-35% px-4 pb-4 sm:px-6"
+        className="izi-vitrine bg-gradient-to-b from-red-600 from-35% to-gray-100 to-35% px-4 pb-4 sm:px-6"
       >
         <div className="mx-auto max-w-6xl">
           <div className="h-36 overflow-hidden rounded-2xl border-4 border-white bg-gradient-to-br from-red-800 via-red-600 to-orange-500 shadow-sm sm:h-64 lg:h-72">
@@ -3144,7 +3080,7 @@ export default function Home() {
           </div>
         </div>
       </div>
-      <div className="mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 sm:gap-8 sm:px-6 sm:py-10 lg:grid-cols-3">
+      <div className="izi-menu-grid mx-auto grid max-w-6xl items-start gap-6 px-4 py-6 sm:gap-8 sm:px-6 sm:py-10 lg:grid-cols-3">
         <section className="min-w-0 lg:col-span-2">
           <h2 className="mb-4 text-2xl font-bold text-gray-900">Cardápio</h2>
           {!compacto && (
@@ -3223,8 +3159,13 @@ export default function Home() {
 
         <aside
           id="carrinho"
+          data-mobile-open={sacolaMobileAberta}
           className="relative scroll-mt-24 h-fit self-start rounded-2xl bg-white p-5 shadow-sm lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto"
         >
+          <div className="izi-mobile-only izi-mobile-cart-head">
+            <strong>{identidade.nome} · Sua sacola</strong>
+            <button type="button" aria-label="Fechar sacola" onClick={() => setSacolaMobileAberta(false)}>×</button>
+          </div>
           {animarCarrinho && (
             <div
               role="status"
@@ -3756,6 +3697,9 @@ export default function Home() {
                 )}
             </div>
           )}
+          <button type="button" className="izi-mobile-only izi-mobile-return" onClick={() => setSacolaMobileAberta(false)}>
+            Adicionar mais itens / Voltar ao cardápio
+          </button>
         </aside>
       </div>
       <footer className="mt-6 bg-red-600 px-5 py-7 text-white">
@@ -3774,12 +3718,47 @@ export default function Home() {
           </span>
         </div>
       </footer>
+      <div className="izi-mobile-only izi-mobile-bottom">
+        <button type="button" className="izi-mobile-bag" aria-label="Ver sacola" aria-controls="carrinho" aria-expanded={sacolaMobileAberta} onClick={() => { setMenuContaAberto(false); setSacolaMobileAberta(true); }}>
+          <span className="izi-mobile-bag-count">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 7h14l2 14H3L5 7ZM8 9V5a4 4 0 0 1 8 0v4" /></svg>
+            <span>{carrinhoColaborativo ? carrinhoColaborativo.itens.reduce((n, i) => n + i.quantidade, 0) : carrinho.reduce((n, i) => n + i.quantidade, 0)}</span>
+          </span>
+          <span>{animarCarrinho ? "Adicionado!" : carrinhoColaborativo ? "Sacola do grupo" : "Ver sacola"}</span>
+          <span className="izi-mobile-bag-value">R$ {totalCarrinho.toFixed(2).replace(".", ",")}</span>
+        </button>
+        <nav className="izi-mobile-nav" aria-label="Menu do cliente">
+          <button type="button" onClick={() => { setMenuContaAberto(false); setSacolaMobileAberta(false); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9" /></svg>
+            <span>Início</span>
+          </button>
+          <button type="button" onClick={() => { setMenuContaAberto(false); setSacolaMobileAberta(false); abrirMeusPedidos(); }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M8 10h8M8 14h8M8 18h5" /></svg>
+            <span>Pedidos</span>
+          </button>
+          <button type="button" onClick={() => { setSacolaMobileAberta(false); if (clienteLogado) setMenuContaAberto(v => !v); else abrirLoginCabecalho(); }} aria-expanded={clienteLogado ? menuContaAberto : undefined}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>
+            <span>Perfil</span>
+          </button>
+        </nav>
+      </div>
+      {clienteLogado && menuContaAberto && (
+        <>
+          <button type="button" className="izi-mobile-only izi-mobile-account-backdrop" aria-label="Fechar menu da conta" onClick={() => setMenuContaAberto(false)} />
+          <div className="izi-mobile-only izi-mobile-account">
+            <div><p className="font-bold text-gray-900 break-words">{nomeCliente}</p><p className="text-sm text-gray-500">{formatarTelefone(telefone)}</p></div>
+            <button type="button" onClick={abrirEdicaoPerfil} className="font-semibold text-gray-800">Editar perfil</button>
+            <button type="button" onClick={() => void sairCliente()} className="font-semibold text-red-600">Sair</button>
+          </div>
+        </>
+      )}
       {checkoutAberto && (
         <div
+          data-izi-checkout="true" data-izi-etapa={etapaCheckout}
           onClick={
             etapaCheckout === "identificacao" ? fecharCheckout : undefined
           }
-          className={`fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 ${
+          className={`izi-mobile-checkout fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 ${
             etapaCheckout === "identificacao"
               ? "cursor-pointer"
               : "cursor-default"
@@ -3877,7 +3856,7 @@ export default function Home() {
                       value={telefone}
                       onChange={(evento) => setTelefone(evento.target.value)}
                       placeholder="(54) 99999-9999"
-                      autoFocus
+                      autoFocus={typeof window !== "undefined" && !window.matchMedia("(max-width: 767px)").matches}
                       className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-lg text-gray-900 outline-none focus:border-red-500"
                     />
 
@@ -3938,7 +3917,7 @@ export default function Home() {
                           setNomeCliente(evento.target.value)
                         }
                         placeholder="Seu nome"
-                        autoFocus
+                        autoFocus={typeof window !== "undefined" && !window.matchMedia("(max-width: 767px)").matches}
                         className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-lg text-gray-900 outline-none focus:border-red-500"
                       />
                     </div>
@@ -4907,26 +4886,26 @@ export default function Home() {
                               <p className="mt-1 font-semibold text-gray-900">
                                 {pedidoCriado.forma_pagamento === "Pix"
                                   ? "PIX"
-                                  : "Dinheiro"}
+                                  : pedidoCriado.forma_pagamento === "Dinheiro" ? "Dinheiro" : "Não informado"}
                               </p>
                             </div>
                           </div>
 
                           {pedidoCriado.tipo_entrega === "Entrega" &&
-                            enderecoConfirmacao && (
+                            enderecoPedidoRef.current?.id === pedidoCriado.id && (
                               <div className="mt-5 border-t border-gray-200 pt-5">
                                 <p className="text-sm font-medium text-gray-500">
                                   Entregar em
                                 </p>
 
                                 <p className="mt-2 font-semibold text-gray-900">
-                                  {enderecoConfirmacao.logradouro},{" "}
-                                  {enderecoConfirmacao.numero}
+                                  {enderecoPedidoRef.current.endereco.logradouro},{" "}
+                                  {enderecoPedidoRef.current.endereco.numero}
                                 </p>
 
                                 <p className="mt-1 text-sm text-gray-500">
-                                  {enderecoConfirmacao.bairro} -{" "}
-                                  {enderecoConfirmacao.cidade}
+                                  {enderecoPedidoRef.current.endereco.bairro} -{" "}
+                                  {enderecoPedidoRef.current.endereco.cidade}
                                 </p>
                               </div>
                             )}
@@ -4954,6 +4933,9 @@ export default function Home() {
                           </button>
                         )}
 
+                        {pedidosAtivos.length > 1 && (
+                          <button type="button" onClick={() => { setCheckoutAberto(false); abrirMeusPedidos(); }} className="mt-4 w-full rounded-xl border border-gray-200 py-3 font-semibold text-gray-700 hover:bg-gray-50">Ver outros pedidos em andamento</button>
+                        )}
                         {!finalizado ? (
                           <>
                             <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-center">
@@ -4993,7 +4975,7 @@ export default function Home() {
         <button
           type="button"
           onClick={abrirAcompanhamentoPedido}
-          className="fixed bottom-5 right-5 z-40 flex max-w-sm cursor-pointer items-center gap-3 rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-2xl transition hover:-translate-y-1"
+          className="izi-track-order fixed bottom-5 right-5 z-40 flex max-w-sm cursor-pointer items-center gap-3 rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-2xl transition hover:-translate-y-1"
         >
           <div
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-bold ${
@@ -5014,10 +4996,10 @@ export default function Home() {
           </div>
 
           <div className="min-w-0 flex-1">
-            <p className="font-bold text-gray-900">Pedido #{pedidoCriado.id}</p>
+            <p className="font-bold text-gray-900">{pedidosAtivos.length > 1 ? `${pedidosAtivos.length} pedidos em andamento` : `Pedido #${pedidosAtivos[0]?.id ?? pedidoCriado.id}`}</p>
 
             <p className="mt-0.5 text-sm text-gray-500">
-              {pedidoCriado.status}
+              {pedidosAtivos.length > 1 ? "Toque para acompanhar seus pedidos" : (pedidosAtivos[0]?.status ?? pedidoCriado.status)}
             </p>
           </div>
 
@@ -5569,7 +5551,7 @@ export default function Home() {
               </p>
             ) : (
               <div className="mt-4 space-y-3">
-                {historicoCliente.map((p) => (
+                {[...historicoCliente].sort((a, b) => Number(pedidoFinalizado(a.status)) - Number(pedidoFinalizado(b.status))).map((p) => (
                   <article
                     key={p.id}
                     className="rounded-xl border border-gray-200 p-4"
@@ -5599,6 +5581,9 @@ export default function Home() {
                         })}
                       </strong>
                     </div>
+                    <button type="button" onClick={() => void abrirPedidoEspecifico(p.id)} className="mt-3 w-full rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 hover:bg-red-50">
+                      {pedidoFinalizado(p.status) ? "Ver detalhes" : "Acompanhar pedido"}
+                    </button>
                   </article>
                 ))}
               </div>
@@ -5852,7 +5837,7 @@ export default function Home() {
       {produtoSelecionado && (
         <div
           onClick={fecharProduto}
-          className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center bg-black/50 p-4"
+          className="izi-mobile-product fixed inset-0 z-50 flex cursor-pointer items-center justify-center bg-black/50 p-4"
         >
           <div
             onClick={(evento) => evento.stopPropagation()}
