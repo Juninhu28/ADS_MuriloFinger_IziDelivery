@@ -418,7 +418,6 @@ export default function Home() {
     sincronizarInscricaoPush(clienteId, false);
   }, [clienteLogado, clienteId, notificacoesSuportadas]);
 
-  // IZI: acompanhamento por cliente, nao por localStorage
   useEffect(() => {
     if (!clienteLogado || !clienteId || !telefone) return;
     let ativo = true;
@@ -495,7 +494,6 @@ export default function Home() {
     }
     void atualizar();
     conectar();
-    // Recupera alterações perdidas durante suspensão, troca de rede ou reconexão.
     const intervalo = setInterval(() => { void atualizar(); }, 5000);
     const aoVoltar = () => { if (!document.hidden) void atualizar(); };
     window.addEventListener("focus", aoVoltar);

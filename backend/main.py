@@ -3395,7 +3395,6 @@ def listar_pedidos_cliente(cliente_id: int):
     return pedidos
 
 
-# Configuração do catálogo do estabelecimento piloto.
 class IdentidadeEstabelecimento(BaseModel):
     nome: str = Field(min_length=1, max_length=150)
     localizacao: str = Field(default="", max_length=150)
@@ -3541,8 +3540,7 @@ def alterar_adicional(adicional_id: int, dados: ProdutoStatus):
 
 @app.get("/api/clientes/{cliente_id}/meus-pedidos")
 def meus_pedidos_cliente(cliente_id: int, telefone: str):
-    # Identificação por telefone, compatível com o fluxo demonstrativo atual.
-    # Não equivale a autenticação forte: em produção usar sessão verificada por OTP.
+    
     telefone_normalizado = normalizar_telefone(telefone)
     conexao = conectar_banco()
     cursor = conexao.cursor(dictionary=True)
